@@ -1,0 +1,256 @@
+#import "TSAppInfo.h"
+#import "TSZipReader.h"
+#import <sys/stat.h>
+
+static NSString *TSStringValue(NSDictionary *dict, NSString *key) {
+    id v = [dict objectForKey:key];
+    return [v isKindOfClass:[NSString class]] ? (NSString *)v : nil;
+}
+
+static NSArray<NSString *> *TSIconBaseNames(NSDictionary *info) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    id iconsDict = [info objectForKey:@"CFBundleIcons"];
+    if ([iconsDict isKindOfClass:[NSDictionary class]]) {
+        id primary = [(NSDictionary *)iconsDict objectForKey:@"CFBundlePrimaryIcon"];
+        if ([primary isKindOfClass:[NSDictionary class]]) {
+            id files = [(NSDictionary *)primary objectForKey:@"CFBundleIconFiles"];
+            if ([files isKindOfClass:[NSArray class]]) {
+                [names addObjectsFromArray:(NSArray *)files];
+            }
+        }
+    }
+    id legacy = [info objectForKey:@"CFBundleIconFiles"];
+    if ([legacy isKindOfClass:[NSArray class]]) {
+        [names addObjectsFromArray:(NSArray *)legacy];
+    }
+    NSString *iconName = TSStringValue(info, @"CFBundleIconName");
+    if (iconName.length > 0) {
+        [names addObject:iconName];
+    }
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (id n in names) {
+        if (![n isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        NSString *s = [(NSString *)n lowercaseString];
+        if (s.length > 0 && ![seen containsObject:s]) {
+            [seen addObject:s];
+            [result addObject:s];
+        }
+    }
+    return result;
+}
+
+static NSString *TSSelectIconFile(NSArray<NSString *> *fileNames, NSDictionary *info) {
+    NSMutableDictionary<NSString *, NSString *> *byLower = [NSMutableDictionary dictionary];
+    for (NSString *f in fileNames) {
+        if (![f isKindOfClass:[NSString class]]) {
+            continue;
+        }
+        if ([[f.pathExtension lowercaseString] isEqualToString:@"png"]) {
+            [byLower setObject:f forKey:[f lowercaseString]];
+        }
+    }
+    if (byLower.count == 0) {
+        return nil;
+    }
+    NSArray<NSString *> *bases = TSIconBaseNames(info);
+    for (NSInteger i = (NSInteger)bases.count - 1; i >= 0; i--) {
+        NSString *base = bases[(NSUInteger)i];
+        NSArray<NSString *> *suffixes = @[@"@2x.png", @"@3x.png", @".png"];
+        for (NSString *suffix in suffixes) {
+            NSString *cand = [base stringByAppendingString:suffix];
+            NSString *hit = [byLower objectForKey:cand];
+            if (hit != nil) {
+                return hit;
+            }
+        }
+    }
+    NSString *best = nil;
+    int bestScore = -1000;
+    for (NSString *low in byLower) {
+        if (![low containsString:@"icon"]) {
+            continue;
+        }
+        int score = 0;
+        if ([low containsString:@"60x60@2x"]) {
+            score += 120;
+        } else if ([low containsString:@"60x60@3x"]) {
+            score += 110;
+        } else if ([low containsString:@"60x60"]) {
+            score += 100;
+        } else if ([low containsString:@"@2x"]) {
+            score += 60;
+        } else if ([low containsString:@"@3x"]) {
+            score += 55;
+        }
+        if ([low hasPrefix:@"appicon"]) {
+            score += 30;
+        }
+        if ([low containsString:@"small"] || [low containsString:@"settings"] || [low containsString:@"notification"] ||
+            [low containsString:@"spotlight"] || [low containsString:@"20x20"] || [low containsString:@"29x29"] ||
+            [low containsString:@"40x40"]) {
+            score -= 80;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = [byLower objectForKey:low];
+        }
+    }
+    return best;
+}
+
+static TSAppInfo *TSInfoFromPlist(NSDictionary *info, NSString *path) {
+    if (![info isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    TSAppInfo *ai = [[TSAppInfo alloc] init];
+    ai.path = path;
+    NSString *bid = TSStringValue(info, @"CFBundleIdentifier");
+    ai.bundleIdentifier = bid ?: @"";
+    NSString *name = TSStringValue(info, @"CFBundleDisplayName");
+    if (name.length == 0) {
+        name = TSStringValue(info, @"CFBundleName");
+    }
+    if (name.length == 0) {
+        name = bid.length > 0 ? bid : [path.lastPathComponent stringByDeletingPathExtension];
+    }
+    ai.name = name;
+    NSString *ver = TSStringValue(info, @"CFBundleShortVersionString");
+    if (ver.length == 0) {
+        ver = TSStringValue(info, @"CFBundleVersion");
+    }
+    ai.version = ver ?: @"";
+    ai.minimumOS = TSStringValue(info, @"MinimumOSVersion") ?: @"";
+    return ai;
+}
+
+@implementation TSAppInfo
+
++ (instancetype)infoForIPAAtPath:(NSString *)path {
+    if (path.length == 0) {
+        return nil;
+    }
+    TSZipReader *zip = [[TSZipReader alloc] initWithPath:path];
+    if (zip == nil) {
+        return nil;
+    }
+    TSZipEntry *infoEntry = nil;
+    NSString *appDir = nil;
+    for (TSZipEntry *e in zip.entries) {
+        NSArray<NSString *> *c = [e.name pathComponents];
+        if (c.count == 3 && [c[0] isEqualToString:@"Payload"] && [c[2] isEqualToString:@"Info.plist"]) {
+            infoEntry = e;
+            appDir = [NSString stringWithFormat:@"Payload/%@", c[1]];
+            break;
+        }
+    }
+    if (infoEntry == nil || appDir == nil) {
+        return nil;
+    }
+    NSData *plistData = [zip dataForEntry:infoEntry maxSize:3 * 1024 * 1024];
+    if (plistData == nil) {
+        return nil;
+    }
+    id obj = [NSPropertyListSerialization propertyListWithData:plistData options:0 format:NULL error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *info = (NSDictionary *)obj;
+    TSAppInfo *ai = TSInfoFromPlist(info, path);
+    if (ai == nil) {
+        return nil;
+    }
+
+    struct stat st;
+    if (stat(path.fileSystemRepresentation, &st) == 0) {
+        ai.fileSize = (unsigned long long)st.st_size;
+        ai.modificationDate = (NSTimeInterval)st.st_mtimespec.tv_sec;
+    }
+
+    NSString *prefix = [appDir stringByAppendingString:@"/"];
+    NSMutableArray<NSString *> *topFiles = [NSMutableArray array];
+    for (TSZipEntry *e in zip.entries) {
+        if ([e.name hasPrefix:prefix]) {
+            NSString *rest = [e.name substringFromIndex:prefix.length];
+            if (rest.length > 0 && ![rest containsString:@"/"] && [[rest.pathExtension lowercaseString] isEqualToString:@"png"]) {
+                [topFiles addObject:rest];
+            }
+        }
+    }
+    NSString *iconFile = TSSelectIconFile(topFiles, info);
+    if (iconFile.length > 0) {
+        TSZipEntry *iconEntry = [zip entryNamed:[prefix stringByAppendingString:iconFile]];
+        NSData *iconData = [zip dataForEntry:iconEntry maxSize:4 * 1024 * 1024];
+        if (iconData != nil) {
+            ai.icon = [UIImage imageWithData:iconData];
+        }
+    }
+    return ai;
+}
+
++ (instancetype)infoForAppBundleAtPath:(NSString *)appPath {
+    if (appPath.length == 0) {
+        return nil;
+    }
+    NSString *plistPath = [appPath stringByAppendingPathComponent:@"Info.plist"];
+    NSData *data = [NSData dataWithContentsOfFile:plistPath options:NSDataReadingMappedIfSafe error:nil];
+    if (data == nil) {
+        return nil;
+    }
+    id obj = [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *info = (NSDictionary *)obj;
+    TSAppInfo *ai = TSInfoFromPlist(info, appPath);
+    if (ai == nil) {
+        return nil;
+    }
+    NSArray<NSString *> *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:appPath error:nil];
+    NSString *iconFile = TSSelectIconFile(files, info);
+    if (iconFile.length > 0) {
+        NSData *iconData = [NSData dataWithContentsOfFile:[appPath stringByAppendingPathComponent:iconFile]
+                                                   options:NSDataReadingMappedIfSafe
+                                                     error:nil];
+        if (iconData != nil) {
+            ai.icon = [UIImage imageWithData:iconData];
+        }
+    }
+    return ai;
+}
+
++ (NSArray<TSAppInfo *> *)installedUserApps {
+    NSMutableArray<TSAppInfo *> *result = [NSMutableArray array];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *root = @"/var/containers/Bundle/Application";
+    NSArray<NSString *> *subs = [fm contentsOfDirectoryAtPath:root error:nil];
+    for (NSString *sub in subs) {
+        if ([sub hasPrefix:@"."]) {
+            continue;
+        }
+        NSString *subPath = [root stringByAppendingPathComponent:sub];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:subPath isDirectory:&isDir] || !isDir) {
+            continue;
+        }
+        NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:subPath error:nil];
+        for (NSString *item in items) {
+            if (![[item.pathExtension lowercaseString] isEqualToString:@"app"]) {
+                continue;
+            }
+            TSAppInfo *ai = [self infoForAppBundleAtPath:[subPath stringByAppendingPathComponent:item]];
+            if (ai.bundleIdentifier.length > 0) {
+                [result addObject:ai];
+            }
+            break;
+        }
+    }
+    [result sortUsingComparator:^NSComparisonResult(TSAppInfo *a, TSAppInfo *b) {
+        return [a.name localizedCaseInsensitiveCompare:b.name];
+    }];
+    return result;
+}
+
+@end
