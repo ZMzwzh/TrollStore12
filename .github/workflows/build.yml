@@ -53,7 +53,9 @@ jobs:
         run: |
           set -e
           ls -la .theos/_/Applications/TrollStore.app
+          ls -la .theos/_/Applications/TweakSettings.app
           file .theos/_/Applications/TrollStore.app/TrollStore12
+          file .theos/_/Applications/TweakSettings.app/TweakSettings
           mkdir -p inspect && cd inspect
           ar x ../packages/*.deb
           ls -la
@@ -65,6 +67,9 @@ jobs:
           ldid -e Applications/TrollStore.app/TrollStore12 | head -40
           echo "=== daemon files ==="
           ls -la Library/LaunchDaemons usr/libexec
+          echo "=== second app ==="
+          file Applications/TweakSettings.app/TweakSettings
+          lipo -info Applications/TweakSettings.app/TweakSettings
 
       - name: Upload .deb
         uses: actions/upload-artifact@v4
