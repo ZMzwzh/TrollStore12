@@ -1,0 +1,70 @@
+name: Build TrollStore12
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout theos/theos
+        uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          ref: master
+          submodules: recursive
+          path: theos
+
+      - name: Checkout theos/sdks
+        uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          sparse-checkout: iPhoneOS14.5.sdk
+          path: theos/sdks
+
+      - name: Fetch official AppSync Unified 116.0 (signature bypass dylibs)
+        run: |
+          set -e
+          mkdir -p asu_dl asu_x
+          curl -fL --retry 3 -o asu_dl/asu.deb "https://github.com/akemin-dayo/AppSync/releases/download/116.0/ai.akemi.appsyncunified_116.0_iphoneos-arm.akemi-git-235aca6cddfbdc9fa87fcb5b2aec2df37ed6d65a.deb"
+          cd asu_x
+          ar x ../asu_dl/asu.deb
+          tar -xf data.tar.*
+          mkdir -p ../layout/Library/MobileSubstrate/DynamicLibraries
+          cp -v Library/MobileSubstrate/DynamicLibraries/* ../layout/Library/MobileSubstrate/DynamicLibraries/
+          ls -la ../layout/Library/MobileSubstrate/DynamicLibraries
+          lipo -info ../layout/Library/MobileSubstrate/DynamicLibraries/AppSyncUnified-installd.dylib
+
+      - name: Build package
+        run: |
+          set -e
+          chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm
+          brew install make xz ldid
+          export THEOS="$PWD/theos"
+          gmake clean package FINALPACKAGE=1
+          ls -la packages
+
+      - name: Inspect package
+        run: |
+          set -e
+          ls -la .theos/_/Applications/TrollStore.app
+          file .theos/_/Applications/TrollStore.app/TrollStore12
+          mkdir -p inspect && cd inspect
+          ar x ../packages/*.deb
+          ls -la
+          tar -tvf data.tar.*
+          tar -xf data.tar.*
+          lipo -info Applications/TrollStore.app/TrollStore12
+          lipo -info Library/MobileSubstrate/DynamicLibraries/*.dylib
+
+      - name: Upload .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: TrollStore12-deb
+          path: packages/*.deb
+          if-no-files-found: error
