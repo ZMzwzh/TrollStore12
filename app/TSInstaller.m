@@ -6,10 +6,13 @@
 // Declared with a private name so the compiler emits plain objc_msgSend calls; the real class is looked up at runtime.
 @interface TSWorkspace : NSObject
 - (BOOL)installApplication:(NSURL *)application withOptions:(NSDictionary *)options error:(NSError **)error;
+- (BOOL)installApplication:(NSURL *)application withOptions:(NSDictionary *)options;
 - (BOOL)openApplicationWithBundleID:(NSString *)bundleID;
 - (BOOL)uninstallApplication:(NSString *)applicationIdentifier withOptions:(NSDictionary *)options error:(NSError **)error;
 - (BOOL)uninstallApplication:(NSString *)applicationIdentifier withOptions:(NSDictionary *)options;
 @end
+
+typedef int (*TSMobileInstallationInstallFn)(CFStringRef path, CFDictionaryRef options, void *callback, CFStringRef backpath);
 
 static NSError *TSMakeError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"com.qwenwork.trollstore12" code:code userInfo:@{NSLocalizedDescriptionKey: message ?: @"未知错误"}];
@@ -39,13 +42,8 @@ static id TSDefaultWorkspace(void) {
 }
 
 - (BOOL)installIPAAtPath:(NSString *)path bundleIdentifier:(NSString *)bundleID error:(NSError **)error {
-    if (path.length == 0) {
-        if (error) *error = TSMakeError(10, @"IPA 文件路径为空");
-        return NO;
-    }
-    TSWorkspace *ws = (TSWorkspace *)TSDefaultWorkspace();
-    if (ws == nil) {
-        if (error) *error = TSMakeError(11, @"无法连接系统安装服务（LSApplicationWorkspace 不可用）");
+    if (path.length == 0 || ![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        if (error) *error = TSMakeError(10, @"找不到 IPA 文件");
         return NO;
     }
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -64,20 +62,84 @@ static id TSDefaultWorkspace(void) {
         return NO;
     }
 
-    NSMutableDictionary *options = [NSMutableDictionary dictionary];
-    if (bundleID.length > 0) {
-        options[@"CFBundleIdentifier"] = bundleID;
-    }
-    NSError *installErr = nil;
+    NSDictionary *lsOptions = bundleID.length > 0 ? @{@"CFBundleIdentifier": bundleID} : @{};
+    NSMutableArray<NSString *> *log = [NSMutableArray array];
     BOOL ok = NO;
-    @try {
-        ok = [ws installApplication:[NSURL fileURLWithPath:tmpIPA] withOptions:options error:&installErr];
-    } @catch (NSException *ex) {
-        installErr = TSMakeError(14, [NSString stringWithFormat:@"安装时发生异常：%@", ex.reason ?: ex.name]);
+
+    TSWorkspace *ws = (TSWorkspace *)TSDefaultWorkspace();
+    if (ws != nil) {
+        if ([ws respondsToSelector:@selector(installApplication:withOptions:error:)]) {
+            NSError *e = nil;
+            @try {
+                ok = [ws installApplication:[NSURL fileURLWithPath:tmpIPA] withOptions:lsOptions error:&e];
+            } @catch (NSException *ex) {
+                e = TSMakeError(14, [NSString stringWithFormat:@"异常：%@", ex.reason ?: ex.name]);
+            }
+            if (!ok) {
+                [log addObject:[NSString stringWithFormat:@"系统安装接口：%@", e.localizedDescription ?: @"返回失败"]];
+            }
+        }
+        if (!ok && [ws respondsToSelector:@selector(installApplication:withOptions:)]) {
+            NSUInteger before = log.count;
+            @try {
+                ok = [ws installApplication:[NSURL fileURLWithPath:tmpIPA] withOptions:lsOptions];
+            } @catch (NSException *ex) {
+                [log addObject:[NSString stringWithFormat:@"系统安装接口(旧)：异常 %@", ex.reason ?: ex.name]];
+            }
+            if (!ok && log.count == before) {
+                [log addObject:@"系统安装接口(旧)：返回失败"];
+            }
+        }
+    } else {
+        [log addObject:@"LSApplicationWorkspace 不可用"];
     }
+
+    if (!ok) {
+        void *h = dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_LAZY);
+        if (h != NULL) {
+            NSDictionary *miOptions = @{@"ApplicationType": @"User", @"PackageType": @"Developer"};
+            TSMobileInstallationInstallFn mi = (TSMobileInstallationInstallFn)dlsym(h, "MobileInstallationInstall");
+            if (mi != NULL) {
+                int r = -999;
+                @try {
+                    r = mi((__bridge CFStringRef)tmpIPA, (__bridge CFDictionaryRef)miOptions, NULL, (__bridge CFStringRef)tmpIPA);
+                } @catch (NSException *ex) {
+                    r = -998;
+                }
+                if (r == 0) {
+                    ok = YES;
+                } else {
+                    [log addObject:[NSString stringWithFormat:@"MobileInstallationInstall 返回 %d", r]];
+                }
+            } else {
+                [log addObject:@"MobileInstallationInstall 符号不存在"];
+            }
+            if (!ok) {
+                TSMobileInstallationInstallFn mi2 = (TSMobileInstallationInstallFn)dlsym(h, "MobileInstallationInstallForLaunchServices");
+                if (mi2 != NULL) {
+                    int r = -999;
+                    @try {
+                        r = mi2((__bridge CFStringRef)tmpIPA, (__bridge CFDictionaryRef)miOptions, NULL, NULL);
+                    } @catch (NSException *ex) {
+                        r = -998;
+                    }
+                    if (r == 0) {
+                        ok = YES;
+                    } else {
+                        [log addObject:[NSString stringWithFormat:@"MobileInstallationInstallForLaunchServices 返回 %d", r]];
+                    }
+                }
+            }
+            dlclose(h);
+        } else {
+            [log addObject:@"MobileInstallation.framework 无法加载"];
+        }
+    }
+
     [fm removeItemAtPath:dir error:nil];
     if (!ok) {
-        if (error) *error = installErr ?: TSMakeError(15, @"系统拒绝了安装请求（installd 返回失败）");
+        NSString *msg = [log componentsJoinedByString:@"；"];
+        if (error) *error = TSMakeError(15, msg.length > 0 ? msg : @"系统拒绝了安装请求");
         return NO;
     }
     return YES;
@@ -91,7 +153,11 @@ static id TSDefaultWorkspace(void) {
     if (ws == nil) {
         return NO;
     }
-    return [ws openApplicationWithBundleID:bundleID];
+    @try {
+        return [ws openApplicationWithBundleID:bundleID];
+    } @catch (NSException *ex) {
+        return NO;
+    }
 }
 
 - (BOOL)uninstallBundleIdentifier:(NSString *)bundleID error:(NSError **)error {
@@ -109,7 +175,7 @@ static id TSDefaultWorkspace(void) {
             NSError *e = nil;
             BOOL ok = [ws uninstallApplication:bundleID withOptions:@{} error:&e];
             if (!ok && error) {
-                *error = e ?: TSMakeError(22, @"卸载失败，可回到桌面长按图标删除");
+                *error = TSMakeError(22, [NSString stringWithFormat:@"%@（也可回到桌面长按图标删除）", e.localizedDescription ?: @"卸载失败"]);
             }
             return ok;
         }
