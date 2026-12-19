@@ -1,9 +1,10 @@
 #import "TSAppDelegate.h"
 #import "TSTheme.h"
 #import "TSIPAListViewController.h"
-#import "TSInstalledViewController.h"
+#import "TSSettingsViewController.h"
 
 NSString *const TSIPAsChangedNotification = @"TSIPAsChangedNotification";
+NSString *const TSImportURLNotification = @"TSImportURLNotification";
 
 @implementation TSAppDelegate
 
@@ -13,21 +14,23 @@ NSString *const TSIPAsChangedNotification = @"TSIPAsChangedNotification";
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     self.window.backgroundColor = TS_BG;
 
-    TSIPAListViewController *ipaVC = [[TSIPAListViewController alloc] init];
-    UINavigationController *nav1 = [[UINavigationController alloc] initWithRootViewController:ipaVC];
-    nav1.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"IPA 安装" image:nil tag:0];
+    TSIPAListViewController *appsVC = [[TSIPAListViewController alloc] init];
+    UINavigationController *nav1 = [[UINavigationController alloc] initWithRootViewController:appsVC];
+    UIImage *appsIcon = [[UIImage imageNamed:@"TabApps"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    nav1.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"应用" image:appsIcon tag:0];
 
-    TSInstalledViewController *instVC = [[TSInstalledViewController alloc] init];
-    UINavigationController *nav2 = [[UINavigationController alloc] initWithRootViewController:instVC];
-    nav2.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"已安装" image:nil tag:1];
+    TSSettingsViewController *settingsVC = [[TSSettingsViewController alloc] init];
+    UINavigationController *nav2 = [[UINavigationController alloc] initWithRootViewController:settingsVC];
+    UIImage *settingsIcon = [[UIImage imageNamed:@"TabSettings"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    nav2.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"设置" image:settingsIcon tag:1];
 
     UITabBarController *tab = [[UITabBarController alloc] init];
     tab.viewControllers = @[nav1, nav2];
-    tab.tabBar.barTintColor = TS_BAR;
+    tab.tabBar.barTintColor = [UIColor whiteColor];
     tab.tabBar.translucent = NO;
-    tab.tabBar.tintColor = TS_ACCENT;
-    tab.tabBar.unselectedItemTintColor = TSColor(0x8E86AE);
-    tab.tabBar.barStyle = UIBarStyleBlack;
+    tab.tabBar.tintColor = TS_BLUE;
+    tab.tabBar.unselectedItemTintColor = TS_SUBTEXT;
+    tab.tabBar.barStyle = UIBarStyleDefault;
     tab.view.backgroundColor = TS_BG;
 
     self.window.rootViewController = tab;
@@ -43,21 +46,20 @@ NSString *const TSIPAsChangedNotification = @"TSIPAsChangedNotification";
 }
 
 - (void)configureAppearance {
-    UIColor *bar = TS_BAR;
     UINavigationBar *nav = [UINavigationBar appearance];
-    nav.barTintColor = bar;
+    nav.barTintColor = [UIColor whiteColor];
     nav.translucent = NO;
-    nav.tintColor = [UIColor whiteColor];
-    nav.barStyle = UIBarStyleBlack;
-    nav.titleTextAttributes = @{NSForegroundColorAttributeName: [UIColor whiteColor],
-                                NSFontAttributeName: [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]};
-    nav.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [UIColor whiteColor],
-                                     NSFontAttributeName: [UIFont systemFontOfSize:30 weight:UIFontWeightBold]};
+    nav.tintColor = TS_BLUE;
+    nav.barStyle = UIBarStyleDefault;
+    nav.titleTextAttributes = @{NSForegroundColorAttributeName: [UIColor blackColor],
+                                NSFontAttributeName: [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold]};
+    nav.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [UIColor blackColor],
+                                     NSFontAttributeName: [UIFont systemFontOfSize:34.0 weight:UIFontWeightBold]};
 
     UITabBar *tb = [UITabBar appearance];
-    tb.barTintColor = bar;
+    tb.barTintColor = [UIColor whiteColor];
     tb.translucent = NO;
-    tb.tintColor = TS_ACCENT;
+    tb.tintColor = TS_BLUE;
 
     UITableView *tv = [UITableView appearance];
     tv.backgroundColor = TS_BG;
@@ -70,7 +72,6 @@ NSString *const TSIPAsChangedNotification = @"TSIPAsChangedNotification";
     if (![[url.pathExtension lowercaseString] isEqualToString:@"ipa"]) {
         return NO;
     }
-    BOOL scoped = [url startAccessingSecurityScopedResource];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSString *ipaDir = [docs stringByAppendingPathComponent:@"IPAs"];
@@ -84,8 +85,21 @@ NSString *const TSIPAsChangedNotification = @"TSIPAsChangedNotification";
     while ([fm fileExistsAtPath:dest]) {
         dest = [ipaDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%ld.%@", base, (long)i++, ext]];
     }
-    NSError *err = nil;
-    BOOL ok = [fm copyItemAtPath:url.path toPath:dest error:&err];
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    __block BOOL ok = NO;
+    NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSURL *dstURL = [NSURL fileURLWithPath:dest];
+    [fc coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:NULL byAccessor:^(NSURL *newURL) {
+        NSError *e = nil;
+        if ([fm copyItemAtURL:newURL toURL:dstURL error:&e]) {
+            ok = YES;
+            return;
+        }
+        NSData *data = [NSData dataWithContentsOfURL:newURL options:NSDataReadingMappedIfSafe error:&e];
+        if (data != nil && [data writeToURL:dstURL options:NSDataWritingAtomic error:&e]) {
+            ok = YES;
+        }
+    }];
     if (scoped) {
         [url stopAccessingSecurityScopedResource];
     }
