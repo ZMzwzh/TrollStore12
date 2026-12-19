@@ -7,14 +7,15 @@ static inline UIColor *TSColor(uint32_t v) {
                            alpha:1.0];
 }
 
-#define TS_BG         TSColor(0x0F0B1E)
-#define TS_BAR        TSColor(0x15102A)
-#define TS_CARD       TSColor(0x1B1433)
-#define TS_CELL_SEL   TSColor(0x1E1638)
-#define TS_ACCENT     TSColor(0x8B6CFF)
-#define TS_SUBTEXT    TSColor(0x9C93BD)
-#define TS_SEPARATOR  TSColor(0x261E42)
-#define TS_WARN       TSColor(0xFFB454)
+// TrollStore-style light appearance (system grouped background, white cards, system blue accent).
+#define TS_BG         TSColor(0xF2F2F7)
+#define TS_CARD       [UIColor whiteColor]
+#define TS_CARD_HL    TSColor(0xE9E9EE)
+#define TS_SUBTEXT    TSColor(0x8E8E93)
+#define TS_SEPARATOR  TSColor(0xE5E5EA)
+#define TS_BLUE       TSColor(0x007AFF)
+#define TS_RED        TSColor(0xFF3B30)
+#define TS_ORANGE     TSColor(0xFF9500)
 
 static inline NSString *TSFormatSize(unsigned long long bytes) {
     if (bytes >= 1073741824ULL) {
@@ -37,4 +38,15 @@ static inline BOOL TSRequiresNewerOS(NSString *minimumOS) {
     return [minimumOS compare:@"12.5.7" options:NSNumericSearch] == NSOrderedDescending;
 }
 
+// Section header / footer label used by the grouped card tables.
+static inline UILabel *TSMakeSectionLabel(NSString *text, CGFloat fontSize) {
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectZero];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightRegular];
+    l.textColor = TS_SUBTEXT;
+    l.numberOfLines = 0;
+    return l;
+}
+
 extern NSString *const TSIPAsChangedNotification;
+extern NSString *const TSImportURLNotification;
