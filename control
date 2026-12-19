@@ -1,8 +1,8 @@
 Package: com.qwenwork.trollstore12
 Name: 巨魔商店（TrollStore 12）
-Version: 1.0.0
+Version: 1.1.0
 Architecture: iphoneos-arm
-Description: 类巨魔商店：桌面出现「巨魔商店」图标，导入 IPA 并永久安装，无需签名、不会过期。内置官方 AppSync Unified 116.0 签名绕过，专为 iPhone 6 / iOS 12.5.7（arm64）优化，轻量不卡顿。
+Description: 类巨魔商店：仿原版 TrollStore 界面（应用/设置双标签、卡片列表、原版小丑图标），导入 IPA 自动安装并永久保留。修复安装权限问题（内置 mobileinstall SPI 签名），自带越狱后自动修复守护：重启重新越狱后自动重载安装服务，无需重启/重装。内置官方 AppSync Unified 116.0 签名绕过，适配 iPhone 6 / iOS 12.5.7（arm64）。
 Maintainer: qwenwork
 Author: qwenwork
 Section: Tweaks
