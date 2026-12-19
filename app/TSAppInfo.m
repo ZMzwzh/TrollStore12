@@ -2,6 +2,16 @@
 #import "TSZipReader.h"
 #import <sys/stat.h>
 
+static NSCache *TSIconCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 160;
+    });
+    return cache;
+}
+
 static NSString *TSStringValue(NSDictionary *dict, NSString *key) {
     id v = [dict objectForKey:key];
     return [v isKindOfClass:[NSString class]] ? (NSString *)v : nil;
@@ -181,10 +191,19 @@ static TSAppInfo *TSInfoFromPlist(NSDictionary *info, NSString *path) {
     }
     NSString *iconFile = TSSelectIconFile(topFiles, info);
     if (iconFile.length > 0) {
-        TSZipEntry *iconEntry = [zip entryNamed:[prefix stringByAppendingString:iconFile]];
-        NSData *iconData = [zip dataForEntry:iconEntry maxSize:4 * 1024 * 1024];
-        if (iconData != nil) {
-            ai.icon = [UIImage imageWithData:iconData];
+        NSString *key = [NSString stringWithFormat:@"ipa|%@|%@|%lld", path, iconFile, (long long)ai.fileSize];
+        UIImage *cached = [TSIconCache() objectForKey:key];
+        if (cached != nil) {
+            ai.icon = cached;
+        } else {
+            TSZipEntry *iconEntry = [zip entryNamed:[prefix stringByAppendingString:iconFile]];
+            NSData *iconData = [zip dataForEntry:iconEntry maxSize:4 * 1024 * 1024];
+            if (iconData != nil) {
+                ai.icon = [UIImage imageWithData:iconData];
+                if (ai.icon != nil) {
+                    [TSIconCache() setObject:ai.icon forKey:key];
+                }
+            }
         }
     }
     return ai;
@@ -211,11 +230,24 @@ static TSAppInfo *TSInfoFromPlist(NSDictionary *info, NSString *path) {
     NSArray<NSString *> *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:appPath error:nil];
     NSString *iconFile = TSSelectIconFile(files, info);
     if (iconFile.length > 0) {
-        NSData *iconData = [NSData dataWithContentsOfFile:[appPath stringByAppendingPathComponent:iconFile]
-                                                   options:NSDataReadingMappedIfSafe
-                                                     error:nil];
-        if (iconData != nil) {
-            ai.icon = [UIImage imageWithData:iconData];
+        NSString *iconPath = [appPath stringByAppendingPathComponent:iconFile];
+        struct stat st;
+        long long mtime = 0;
+        if (stat(iconPath.fileSystemRepresentation, &st) == 0) {
+            mtime = (long long)st.st_mtimespec.tv_sec;
+        }
+        NSString *key = [NSString stringWithFormat:@"app|%@|%@|%lld", appPath, iconFile, mtime];
+        UIImage *cached = [TSIconCache() objectForKey:key];
+        if (cached != nil) {
+            ai.icon = cached;
+        } else {
+            NSData *iconData = [NSData dataWithContentsOfFile:iconPath options:NSDataReadingMappedIfSafe error:nil];
+            if (iconData != nil) {
+                ai.icon = [UIImage imageWithData:iconData];
+                if (ai.icon != nil) {
+                    [TSIconCache() setObject:ai.icon forKey:key];
+                }
+            }
         }
     }
     return ai;
