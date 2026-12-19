@@ -6,14 +6,55 @@
 #import "TSHudView.h"
 #import <sys/stat.h>
 
+// Placeholder row shown when a section has no items.
+@interface TSEmptyCardCell : UITableViewCell
+@property (nonatomic, strong) UIView *cardView;
+@property (nonatomic, strong) UILabel *hintLabel;
+@end
+
+@implementation TSEmptyCardCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _cardView = [[UIView alloc] initWithFrame:CGRectZero];
+        _cardView.backgroundColor = TS_CARD;
+        _cardView.layer.cornerRadius = 11.0;
+        _cardView.layer.masksToBounds = YES;
+        [self.contentView addSubview:_cardView];
+        _hintLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _hintLabel.textColor = TS_SUBTEXT;
+        _hintLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightRegular];
+        _hintLabel.textAlignment = NSTextAlignmentCenter;
+        [_cardView addSubview:_hintLabel];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat W = self.contentView.bounds.size.width;
+    CGFloat H = self.contentView.bounds.size.height;
+    self.cardView.frame = CGRectMake(16.0, 0.0, W - 32.0, H);
+    self.hintLabel.frame = CGRectMake(12.0, 0.0, W - 56.0, H);
+}
+- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
+    [super setHighlighted:highlighted animated:animated];
+    self.cardView.backgroundColor = highlighted ? TS_CARD_HL : TS_CARD;
+}
+@end
+
 @interface TSIPAListViewController () <UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate> {
-    dispatch_queue_t _scanQueue;
+    dispatch_queue_t _workQueue;
 }
 @property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, strong) NSMutableArray<TSAppInfo *> *items;
-@property (nonatomic, strong) NSMutableDictionary<NSString *, TSAppInfo *> *cache;
-@property (nonatomic, strong) UIView *emptyView;
-@property (nonatomic, assign) NSInteger scanGeneration;
+@property (nonatomic, strong) UIRefreshControl *refreshControl;
+@property (nonatomic, strong) NSMutableArray<TSAppInfo *> *ipas;
+@property (nonatomic, strong) NSMutableArray<TSAppInfo *> *apps;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, TSAppInfo *> *ipaCache;
+@property (nonatomic, assign) NSInteger generation;
+@property (nonatomic, assign) BOOL installing;
 @end
 
 @implementation TSIPAListViewController
@@ -24,97 +65,51 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"巨魔商店";
+    self.title = @"应用";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
     self.view.backgroundColor = TS_BG;
-    self.items = [NSMutableArray array];
-    self.cache = [NSMutableDictionary dictionary];
-    _scanQueue = dispatch_queue_create("com.qwenwork.trollstore12.scan", DISPATCH_QUEUE_SERIAL);
+    self.ipas = [NSMutableArray array];
+    self.apps = [NSMutableArray array];
+    self.ipaCache = [NSMutableDictionary dictionary];
+    _workQueue = dispatch_queue_create("com.qwenwork.trollstore12.apps", DISPATCH_QUEUE_SERIAL);
 
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
                                                                                          target:self
-                                                                                         action:@selector(refreshTapped)];
+                                                                                         action:@selector(importAndInstallTapped)];
 
-    UITableView *tv = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    UITableView *tv = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
     tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     tv.backgroundColor = TS_BG;
-    tv.separatorColor = TS_SEPARATOR;
-    tv.separatorInset = UIEdgeInsetsMake(0, 80, 0, 0);
-    tv.rowHeight = 76.0;
+    tv.separatorStyle = UITableViewCellSeparatorStyleNone;
     tv.dataSource = self;
     tv.delegate = self;
+    tv.rowHeight = 68.0;
+    tv.estimatedRowHeight = 0.0;
+    tv.estimatedSectionHeaderHeight = 0.0;
+    tv.estimatedSectionFooterHeight = 0.0;
     tv.tableFooterView = [[UIView alloc] initWithFrame:CGRectZero];
     [tv registerClass:[TSAppCell class] forCellReuseIdentifier:@"TSAppCell"];
+    [tv registerClass:[TSEmptyCardCell class] forCellReuseIdentifier:@"TSEmptyCardCell"];
     [self.view addSubview:tv];
     self.tableView = tv;
 
-    [self buildHeader];
-    [self buildEmptyView];
+    UIRefreshControl *rc = [[UIRefreshControl alloc] init];
+    rc.tintColor = TS_SUBTEXT;
+    [rc addTarget:self action:@selector(refreshTapped) forControlEvents:UIControlEventValueChanged];
+    [tv addSubview:rc];
+    self.refreshControl = rc;
 
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadIPAs) name:TSIPAsChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(reloadAll) name:TSIPAsChangedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(importURLNote:) name:TSImportURLNotification object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self reloadIPAs];
+    [self reloadAll];
 }
 
-- (void)buildHeader {
-    CGFloat w = [UIScreen mainScreen].bounds.size.width;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 118.0)];
-    header.backgroundColor = TS_BG;
-
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-    btn.frame = CGRectMake(16.0, 6.0, w - 32.0, 48.0);
-    btn.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    btn.backgroundColor = TS_ACCENT;
-    btn.layer.cornerRadius = 12.0;
-    btn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-    [btn setTitle:@"＋ 导入 IPA 文件" forState:UIControlStateNormal];
-    [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [btn addTarget:self action:@selector(importTapped) forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:btn];
-
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(18.0, 62.0, w - 36.0, 50.0)];
-    hint.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    hint.textColor = TS_SUBTEXT;
-    hint.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
-    hint.numberOfLines = 0;
-    hint.text = @"从「文件」选择 IPA 导入，或通过电脑/iTunes 文件共享放入；也可把 IPA 放到 /var/mobile/Documents/TrollStore，本页自动显示。";
-    [header addSubview:hint];
-
-    self.tableView.tableHeaderView = header;
-}
-
-- (void)buildEmptyView {
-    CGFloat w = [UIScreen mainScreen].bounds.size.width;
-    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 440.0)];
-    v.backgroundColor = TS_BG;
-
-    UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake((w - 88.0) / 2.0, 168.0, 88.0, 88.0)];
-    iv.image = [UIImage imageNamed:@"AppIcon60x60@2x.png"];
-    iv.layer.cornerRadius = 20.0;
-    iv.clipsToBounds = YES;
-    iv.alpha = 0.9;
-    [v addSubview:iv];
-
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 270.0, w, 24.0)];
-    title.textAlignment = NSTextAlignmentCenter;
-    title.textColor = [UIColor whiteColor];
-    title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    title.text = @"还没有 IPA 文件";
-    [v addSubview:title];
-
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(24.0, 300.0, w - 48.0, 44.0)];
-    hint.textAlignment = NSTextAlignmentCenter;
-    hint.textColor = TS_SUBTEXT;
-    hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
-    hint.numberOfLines = 0;
-    hint.text = @"点击上方「导入 IPA 文件」，选择要安装的 .ipa 安装包。";
-    [v addSubview:hint];
-
-    self.emptyView = v;
-    self.tableView.backgroundView = v;
+- (void)refreshTapped {
+    [self reloadAll];
 }
 
 #pragma mark - Scanning
@@ -160,7 +155,6 @@
     [fm createDirectoryAtPath:ipaDir withIntermediateDirectories:YES attributes:nil error:nil];
     [fm createDirectoryAtPath:shared withIntermediateDirectories:YES attributes:nil error:nil];
 
-    // Keep everything tidy: loose IPAs dropped into Documents / Inbox are moved into Documents/IPAs.
     [self moveLooseIPAsFromDirectory:docs toDirectory:ipaDir];
     [self moveLooseIPAsFromDirectory:inbox toDirectory:ipaDir];
 
@@ -181,51 +175,55 @@
             continue;
         }
         NSString *key = [NSString stringWithFormat:@"%@|%lld|%ld", p, (long long)st.st_size, (long)st.st_mtime];
-        TSAppInfo *info = [self.cache objectForKey:key];
+        TSAppInfo *info = [self.ipaCache objectForKey:key];
         if (info == nil) {
             info = [TSAppInfo infoForIPAAtPath:p];
             if (info != nil) {
                 info.fileSize = (unsigned long long)st.st_size;
                 info.modificationDate = (NSTimeInterval)st.st_mtime;
-                [self.cache setObject:info forKey:key];
+                [self.ipaCache setObject:info forKey:key];
             }
         }
         if (info != nil) {
             [result addObject:info];
         }
     }
-    if (self.cache.count > 200) {
-        [self.cache removeAllObjects];
+    if (self.ipaCache.count > 200) {
+        [self.ipaCache removeAllObjects];
     }
     [result sortUsingComparator:^NSComparisonResult(TSAppInfo *a, TSAppInfo *b) {
+        if (a.modificationDate > b.modificationDate) {
+            return NSOrderedAscending;
+        }
+        if (a.modificationDate < b.modificationDate) {
+            return NSOrderedDescending;
+        }
         return [a.name localizedCaseInsensitiveCompare:b.name];
     }];
     return result;
 }
 
-- (void)reloadIPAs {
-    self.scanGeneration++;
-    NSInteger gen = self.scanGeneration;
-    dispatch_async(_scanQueue, ^{
-        NSArray<TSAppInfo *> *result = [self scanIPAs];
+- (void)reloadAll {
+    self.generation++;
+    NSInteger gen = self.generation;
+    dispatch_async(_workQueue, ^{
+        NSArray<TSAppInfo *> *ipas = [self scanIPAs];
+        NSArray<TSAppInfo *> *apps = [TSAppInfo installedUserApps];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (gen != self.scanGeneration) {
+            if (gen != self.generation) {
                 return;
             }
-            [self.items setArray:result];
+            [self.ipas setArray:ipas];
+            [self.apps setArray:apps];
             [self.tableView reloadData];
-            self.tableView.backgroundView = (self.items.count == 0) ? self.emptyView : nil;
+            [self.refreshControl endRefreshing];
         });
     });
 }
 
-- (void)refreshTapped {
-    [self reloadIPAs];
-}
-
 #pragma mark - Import
 
-- (void)importTapped {
+- (void)importAndInstallTapped {
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.data"]
                                                                                                    inMode:UIDocumentPickerModeImport];
     picker.delegate = self;
@@ -234,21 +232,22 @@
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *url = urls.firstObject;
-    if (url == nil) {
-        return;
-    }
-    if (![[url.pathExtension lowercaseString] isEqualToString:@"ipa"]) {
-        [self alertTitle:@"无法导入" message:@"请选择扩展名为 .ipa 的安装包。"];
-        return;
-    }
-    [self importURL:url];
+    [self handlePickedURL:urls.firstObject];
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
 }
 
-- (void)importURL:(NSURL *)url {
+- (void)importURLNote:(NSNotification *)note {
+    id obj = note.object;
+    if (![obj isKindOfClass:[NSURL class]]) {
+        return;
+    }
+    [self handlePickedURL:(NSURL *)obj];
+}
+
+// Copies the picked IPA into Documents/IPAs using a coordinated read (works for security-scoped URLs from other apps).
+- (NSString *)copyIPAFromURL:(NSURL *)url error:(NSError **)error {
     BOOL scoped = [url startAccessingSecurityScopedResource];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -256,102 +255,188 @@
     [fm createDirectoryAtPath:ipaDir withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *name = url.lastPathComponent.length > 0 ? url.lastPathComponent : @"imported.ipa";
     NSString *dest = [self uniquePathInDirectory:ipaDir fileName:name];
-    NSError *err = nil;
-    BOOL ok = [fm copyItemAtPath:url.path toPath:dest error:&err];
+    NSURL *dstURL = [NSURL fileURLWithPath:dest];
+
+    __block BOOL ok = NO;
+    __block NSError *lastErr = nil;
+    NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordErr = nil;
+    [fc coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:&coordErr byAccessor:^(NSURL *newURL) {
+        NSError *e = nil;
+        if ([fm copyItemAtURL:newURL toURL:dstURL error:&e]) {
+            ok = YES;
+            return;
+        }
+        lastErr = e;
+        NSData *data = [NSData dataWithContentsOfURL:newURL options:NSDataReadingMappedIfSafe error:&e];
+        if (data != nil) {
+            if ([data writeToURL:dstURL options:NSDataWritingAtomic error:&e]) {
+                ok = YES;
+                return;
+            }
+            lastErr = e ?: lastErr;
+        } else if (lastErr == nil) {
+            lastErr = e;
+        }
+    }];
+    if (!ok && lastErr == nil) {
+        lastErr = coordErr;
+    }
     if (scoped) {
         [url stopAccessingSecurityScopedResource];
     }
-    if (!ok) {
-        [self alertTitle:@"导入失败" message:err.localizedDescription ?: @"无法复制文件，请检查存储空间。"];
-        return;
+    if (ok) {
+        if ([url.path containsString:@"/Documents/Inbox/"]) {
+            [fm removeItemAtPath:url.path error:nil];
+        }
+        return dest;
     }
-    if ([url.path containsString:@"/Documents/Inbox/"]) {
-        [fm removeItemAtPath:url.path error:nil];
+    if (error) {
+        *error = lastErr ?: [NSError errorWithDomain:@"com.qwenwork.trollstore12" code:40 userInfo:@{NSLocalizedDescriptionKey: @"复制文件失败，请检查存储空间"}];
     }
-    [self reloadIPAs];
-    TSAppInfo *info = [TSAppInfo infoForIPAAtPath:dest];
-    if (info != nil) {
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf confirmInstall:info];
-        });
-    }
+    return nil;
 }
 
-#pragma mark - Install / Delete
+- (void)handlePickedURL:(NSURL *)url {
+    if (url == nil) {
+        return;
+    }
+    if (![[url.pathExtension lowercaseString] isEqualToString:@"ipa"]) {
+        [self alertTitle:@"无法导入" message:@"请选择扩展名为 .ipa 的安装包。"];
+        return;
+    }
+    if (self.installing) {
+        return;
+    }
+    [TSHudView showWithText:@"正在导入 IPA…" onView:self.view.window ?: self.view];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *err = nil;
+        NSString *dest = [self copyIPAFromURL:url error:&err];
+        TSAppInfo *info = dest != nil ? [TSAppInfo infoForIPAAtPath:dest] : nil;
+        NSString *errMsg = err.localizedDescription;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [TSHudView hide];
+            if (dest == nil) {
+                [self alertTitle:@"导入失败" message:errMsg ?: @"无法复制文件，请检查存储空间。"];
+                return;
+            }
+            [self reloadAll];
+            if (info == nil) {
+                [self alertTitle:@"无法读取这个 IPA" message:@"文件不是有效的 IPA（缺少 Payload/*.app/Info.plist），或文件已损坏。"];
+                return;
+            }
+            [self requestInstall:info];
+        });
+    });
+}
 
-- (void)confirmInstall:(TSAppInfo *)info {
-    NSMutableString *msg = [NSMutableString string];
-    if (info.bundleIdentifier.length > 0) {
-        [msg appendFormat:@"%@\n", info.bundleIdentifier];
+#pragma mark - Install / Delete / Open / Uninstall
+
+- (void)requestInstall:(TSAppInfo *)info {
+    if (self.installing) {
+        return;
     }
-    if (info.version.length > 0) {
-        [msg appendFormat:@"版本 v%@", info.version];
-    }
-    if (info.fileSize > 0) {
-        [msg appendFormat:@"%@%@", info.version.length > 0 ? @" · " : @"", TSFormatSize(info.fileSize)];
-    }
-    if (msg.length > 0) {
-        [msg appendString:@"\n\n"];
-    }
-    [msg appendString:@"安装后图标会出现在桌面，永久保留，无需签名、不会过期。"];
     if (TSRequiresNewerOS(info.minimumOS)) {
-        [msg appendFormat:@"\n\n注意：此 IPA 要求 iOS %@ 或更高，高于本机 12.5.7，安装后可能无法打开。", info.minimumOS];
+        NSString *msg = [NSString stringWithFormat:@"此 IPA 要求 iOS %@ 或更高，高于本机 12.5.7，安装后可能无法打开。\n\n仍要安装吗？", info.minimumOS];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"安装「%@」？", info.name]
+                                                                   message:msg
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        __weak typeof(self) weakSelf = self;
+        [ac addAction:[UIAlertAction actionWithTitle:@"仍要安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [weakSelf performInstall:info];
+        }]];
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
     }
-
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"安装「%@」？", info.name]
-                                                               message:msg
-                                                        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [ac addAction:[UIAlertAction actionWithTitle:@"安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [weakSelf performInstall:info];
-    }]];
-    [self presentViewController:ac animated:YES completion:nil];
+    [self performInstall:info];
 }
 
 - (void)performInstall:(TSAppInfo *)info {
+    if (self.installing) {
+        return;
+    }
+    self.installing = YES;
     UIView *hostView = self.view.window ?: self.view;
     [TSHudView showWithText:[NSString stringWithFormat:@"正在安装\n%@", info.name] onView:hostView];
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *err = nil;
         BOOL ok = [[TSInstaller shared] installIPAAtPath:info.path bundleIdentifier:info.bundleIdentifier error:&err];
+        NSString *errMsg = err.localizedDescription;
         dispatch_async(dispatch_get_main_queue(), ^{
+            weakSelf.installing = NO;
             [TSHudView hide];
             if (ok) {
                 UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"安装成功"
                                                                            message:[NSString stringWithFormat:@"「%@」已永久安装到桌面，可以直接打开。", info.name]
                                                                     preferredStyle:UIAlertControllerStyleAlert];
                 [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
-                [self presentViewController:ac animated:YES completion:nil];
+                [weakSelf presentViewController:ac animated:YES completion:nil];
             } else {
-                NSString *detail = err.localizedDescription ?: @"未知错误";
-                NSString *msg = [NSString stringWithFormat:@"%@\n\n请确认：\n1. 越狱处于激活状态，并在安装本插件后重启过一次设备；\n2. 该 IPA 未加密、未损坏，且支持 iOS 12（arm64）。", detail];
+                NSString *msg = [NSString stringWithFormat:@"%@\n\n如果仍然失败：\n1. 确认越狱处于激活状态（打开 Amethyst 点一次 Jailbreak，本应用会自动恢复安装环境）；\n2. 该 IPA 需未加密、未损坏，且支持 iOS 12（arm64）。", errMsg ?: @"未知错误"];
                 UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"安装失败"
                                                                            message:msg
                                                                     preferredStyle:UIAlertControllerStyleAlert];
                 [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
-                [self presentViewController:ac animated:YES completion:nil];
+                [weakSelf presentViewController:ac animated:YES completion:nil];
             }
-            [self reloadIPAs];
+            [weakSelf reloadAll];
         });
     });
 }
 
-- (void)deleteIPA:(TSAppInfo *)info completion:(void (^)(void))completion {
+- (void)confirmDeleteIPA:(TSAppInfo *)info completion:(void (^)(BOOL confirmed))completion {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除 IPA？"
                                                                message:@"只会删除本应用里的这个 IPA 文件，已经安装的应用不受影响。"
                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        if (completion) completion(NO);
+    }]];
     __weak typeof(self) weakSelf = self;
     [ac addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         [[NSFileManager defaultManager] removeItemAtPath:info.path error:nil];
-        if (completion) {
-            completion();
-        }
-        [weakSelf reloadIPAs];
+        if (completion) completion(YES);
+        [weakSelf reloadAll];
     }]];
     [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)openApp:(TSAppInfo *)info {
+    BOOL ok = [[TSInstaller shared] openBundleIdentifier:info.bundleIdentifier];
+    if (!ok) {
+        [self alertTitle:@"无法打开" message:[NSString stringWithFormat:@"系统没有允许打开「%@」，可以回到桌面点击图标启动。", info.name]];
+    }
+}
+
+- (void)confirmUninstall:(TSAppInfo *)info {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", info.name]
+                                                               message:@"将从设备中删除该应用及其数据，操作不可撤销。"
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"卸载" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        [weakSelf performUninstall:info];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)performUninstall:(TSAppInfo *)info {
+    UIView *hostView = self.view.window ?: self.view;
+    [TSHudView showWithText:[NSString stringWithFormat:@"正在卸载\n%@", info.name] onView:hostView];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *err = nil;
+        BOOL ok = [[TSInstaller shared] uninstallBundleIdentifier:info.bundleIdentifier error:&err];
+        NSString *errMsg = err.localizedDescription;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [TSHudView hide];
+            if (!ok) {
+                [weakSelf alertTitle:@"卸载失败" message:errMsg ?: @"未知错误，可回到桌面长按图标删除。"];
+            }
+            [weakSelf reloadAll];
+        });
+    });
 }
 
 - (void)alertTitle:(NSString *)title message:(NSString *)message {
@@ -362,34 +447,138 @@
 
 #pragma mark - Table
 
+- (TSCellPosition)positionForRow:(NSInteger)row count:(NSInteger)count {
+    if (count <= 1) {
+        return TSCellPositionSingle;
+    }
+    if (row == 0) {
+        return TSCellPositionTop;
+    }
+    if (row == count - 1) {
+        return TSCellPositionBottom;
+    }
+    return TSCellPositionMiddle;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 2;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.items.count;
+    if (section == 0) {
+        return self.ipas.count > 0 ? (NSInteger)self.ipas.count : 1;
+    }
+    return self.apps.count > 0 ? (NSInteger)self.apps.count : 1;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0 && self.ipas.count == 0) {
+        return 64.0;
+    }
+    if (indexPath.section == 1 && self.apps.count == 0) {
+        return 64.0;
+    }
+    return 68.0;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return section == 0 ? 34.0 : 46.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    UIView *v = [[UIView alloc] initWithFrame:CGRectZero];
+    v.backgroundColor = [UIColor clearColor];
+    NSString *text = nil;
+    if (section == 0) {
+        text = self.ipas.count > 0 ? [NSString stringWithFormat:@"待安装的 IPA（%lu）", (unsigned long)self.ipas.count] : @"待安装的 IPA";
+    } else {
+        text = self.apps.count > 0 ? [NSString stringWithFormat:@"已安装的应用（%lu）", (unsigned long)self.apps.count] : @"已安装的应用";
+    }
+    UILabel *l = TSMakeSectionLabel(text, 13.0);
+    l.frame = CGRectMake(32.0, section == 0 ? 9.0 : 20.0, tableView.bounds.size.width - 64.0, 18.0);
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:l];
+    return v;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    return section == 0 ? 62.0 : 46.0;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
+    UIView *v = [[UIView alloc] initWithFrame:CGRectZero];
+    v.backgroundColor = [UIColor clearColor];
+    NSString *text = section == 0
+        ? @"点 ＋ 从「文件」选择 IPA 并安装；也可以把 IPA 放到 /var/mobile/Documents/TrollStore，或用电脑文件共享放进本应用。"
+        : @"点按应用可打开或卸载，左滑可直接卸载；重启或重新越狱后，应用仍会保留。";
+    UILabel *l = TSMakeSectionLabel(text, 12.0);
+    l.frame = CGRectMake(32.0, 5.0, tableView.bounds.size.width - 64.0, 40.0);
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:l];
+    return v;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSInteger row = indexPath.row;
+    if (indexPath.section == 0) {
+        if (self.ipas.count == 0) {
+            TSEmptyCardCell *cell = [tableView dequeueReusableCellWithIdentifier:@"TSEmptyCardCell" forIndexPath:indexPath];
+            cell.hintLabel.text = @"还没有 IPA 文件，点右上角 ＋ 导入";
+            return cell;
+        }
+        TSAppInfo *info = self.ipas[(NSUInteger)row];
+        TSAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"TSAppCell" forIndexPath:indexPath];
+        cell.position = [self positionForRow:row count:(NSInteger)self.ipas.count];
+        __weak typeof(self) weakSelf = self;
+        [cell configureWithInfo:info buttonTitle:@"安装" chevron:NO actionBlock:^{
+            [weakSelf requestInstall:info];
+        }];
+        return cell;
+    }
+
+    if (self.apps.count == 0) {
+        TSEmptyCardCell *cell = [tableView dequeueReusableCellWithIdentifier:@"TSEmptyCardCell" forIndexPath:indexPath];
+        cell.hintLabel.text = @"还没有已安装的第三方应用";
+        return cell;
+    }
+    TSAppInfo *info = self.apps[(NSUInteger)row];
     TSAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"TSAppCell" forIndexPath:indexPath];
-    TSAppInfo *info = self.items[(NSUInteger)indexPath.row];
-    __weak typeof(self) weakSelf = self;
-    [cell configureWithInfo:info actionTitle:@"安装" actionBlock:^{
-        [weakSelf confirmInstall:info];
-    }];
+    cell.position = [self positionForRow:row count:(NSInteger)self.apps.count];
+    [cell configureWithInfo:info buttonTitle:nil chevron:YES actionBlock:nil];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= (NSInteger)self.items.count) {
-        return;
-    }
-    TSAppInfo *info = self.items[(NSUInteger)indexPath.row];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:info.name message:info.bundleIdentifier preferredStyle:UIAlertControllerStyleActionSheet];
+    NSInteger row = indexPath.row;
+    UIAlertController *sheet = nil;
     __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:@"安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        [weakSelf confirmInstall:info];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"删除 IPA 文件" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [weakSelf deleteIPA:info completion:nil];
-    }]];
+    if (indexPath.section == 0) {
+        if (row >= (NSInteger)self.ipas.count) {
+            [self importAndInstallTapped];
+            return;
+        }
+        TSAppInfo *info = self.ipas[(NSUInteger)row];
+        sheet = [UIAlertController alertControllerWithTitle:info.name message:info.bundleIdentifier preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"安装" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [weakSelf requestInstall:info];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"删除 IPA 文件" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [weakSelf confirmDeleteIPA:info completion:nil];
+        }]];
+    } else {
+        if (row >= (NSInteger)self.apps.count) {
+            return;
+        }
+        TSAppInfo *info = self.apps[(NSUInteger)row];
+        sheet = [UIAlertController alertControllerWithTitle:info.name message:info.bundleIdentifier preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"打开" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [weakSelf openApp:info];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"卸载" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            [weakSelf confirmUninstall:info];
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
     UIView *anchor = cell ?: self.view;
@@ -399,17 +588,31 @@
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.row >= (NSInteger)self.items.count) {
+    NSInteger row = indexPath.row;
+    __weak typeof(self) weakSelf = self;
+    if (indexPath.section == 0) {
+        if (row >= (NSInteger)self.ipas.count) {
+            return nil;
+        }
+        TSAppInfo *info = self.ipas[(NSUInteger)row];
+        UIContextualAction *act = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+                                                                           title:@"删除"
+                                                                         handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
+            [weakSelf confirmDeleteIPA:info completion:^(BOOL confirmed) {
+                completionHandler(confirmed);
+            }];
+        }];
+        return [UISwipeActionsConfiguration configurationWithActions:@[act]];
+    }
+    if (row >= (NSInteger)self.apps.count) {
         return nil;
     }
-    TSAppInfo *info = self.items[(NSUInteger)indexPath.row];
-    __weak typeof(self) weakSelf = self;
+    TSAppInfo *info = self.apps[(NSUInteger)row];
     UIContextualAction *act = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-                                                                       title:@"删除"
+                                                                       title:@"卸载"
                                                                      handler:^(UIContextualAction *action, UIView *sourceView, void (^completionHandler)(BOOL)) {
-        [weakSelf deleteIPA:info completion:^{
-            completionHandler(YES);
-        }];
+        completionHandler(NO);
+        [weakSelf confirmUninstall:info];
     }];
     return [UISwipeActionsConfiguration configurationWithActions:@[act]];
 }
