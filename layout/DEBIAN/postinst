@@ -1,8 +1,12 @@
 #!/bin/bash
-# TrollStore12 postinst: fix permissions, load signature-bypass dylibs into installd, refresh home screen.
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+# TrollStore12 postinst: fix permissions, load the repair daemon, reload installd and respring.
+# Works immediately after installing - no reboot needed.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH"
 APP="/Applications/TrollStore.app"
 LIBDIR="/Library/MobileSubstrate/DynamicLibraries"
+DAEMON_PLIST="/Library/LaunchDaemons/com.qwenwork.trollstore12.repair.plist"
+REPAIR_SH="/usr/libexec/trollstore12-repair.sh"
+MARK_DIR="/var/mobile/Library/Caches/com.qwenwork.trollstore12"
 
 if [ -d "$APP" ]; then
   chown -R 0:0 "$APP" >/dev/null 2>&1
@@ -24,13 +28,37 @@ for f in AppSyncUnified-installd.plist AppSyncUnified-FrontBoard.plist; do
   fi
 done
 
-# Reload installd so AppSyncUnified-installd.dylib is injected into it.
-launchctl unload /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
-launchctl load /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
+[ -f "$REPAIR_SH" ] && chmod 755 "$REPAIR_SH" >/dev/null 2>&1
+[ -f "$DAEMON_PLIST" ] && chmod 644 "$DAEMON_PLIST" >/dev/null 2>&1
 
-# Register the app icon and restart SpringBoard so it shows up immediately.
+# Remember that this boot was already repaired, so the boot daemon does not immediately respring again.
+BOOT=$(sysctl -n kern.boottime 2>/dev/null | awk '{print $4}' | tr -d ',')
+if [ -n "$BOOT" ]; then
+  mkdir -p "$MARK_DIR" >/dev/null 2>&1
+  echo "$BOOT" > "$MARK_DIR/repaired_boot" 2>/dev/null
+  chown -R mobile:mobile "$MARK_DIR" >/dev/null 2>&1
+  chmod 755 "$MARK_DIR" >/dev/null 2>&1
+  chmod 644 "$MARK_DIR/repaired_boot" >/dev/null 2>&1
+fi
+
+# Register the app icon.
 if [ -x /usr/bin/uicache ]; then
   /usr/bin/uicache -p "$APP" >/dev/null 2>&1
 fi
+
+# Install / refresh the boot daemon that reloads installd after every re-jailbreak.
+if [ -f "$DAEMON_PLIST" ]; then
+  launchctl unload "$DAEMON_PLIST" >/dev/null 2>&1
+  launchctl load "$DAEMON_PLIST" >/dev/null 2>&1
+fi
+
+# Reload installd right now so AppSyncUnified-installd.dylib is active without rebooting.
+killall -9 installd >/dev/null 2>&1
+sleep 1
+killall -9 mobile_installation_proxy >/dev/null 2>&1
+
+# Respring: reloads backboardd/SpringBoard (FrontBoard hook + fresh icon cache).
+killall -9 backboardd >/dev/null 2>&1
+sleep 1
 killall -9 SpringBoard >/dev/null 2>&1
 exit 0
