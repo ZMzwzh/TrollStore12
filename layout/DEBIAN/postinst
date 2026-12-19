@@ -1,0 +1,36 @@
+#!/bin/bash
+# TrollStore12 postinst: fix permissions, load signature-bypass dylibs into installd, refresh home screen.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+APP="/Applications/TrollStore.app"
+LIBDIR="/Library/MobileSubstrate/DynamicLibraries"
+
+if [ -d "$APP" ]; then
+  chown -R 0:0 "$APP" >/dev/null 2>&1
+  find "$APP" -type d -exec chmod 755 {} + >/dev/null 2>&1
+  find "$APP" -type f -exec chmod 644 {} + >/dev/null 2>&1
+  chmod 755 "$APP/TrollStore12" >/dev/null 2>&1
+fi
+
+for f in AppSyncUnified-installd.dylib AppSyncUnified-FrontBoard.dylib; do
+  if [ -f "$LIBDIR/$f" ]; then
+    chown 0:0 "$LIBDIR/$f" >/dev/null 2>&1
+    chmod 755 "$LIBDIR/$f" >/dev/null 2>&1
+  fi
+done
+for f in AppSyncUnified-installd.plist AppSyncUnified-FrontBoard.plist; do
+  if [ -f "$LIBDIR/$f" ]; then
+    chown 0:0 "$LIBDIR/$f" >/dev/null 2>&1
+    chmod 644 "$LIBDIR/$f" >/dev/null 2>&1
+  fi
+done
+
+# Reload installd so AppSyncUnified-installd.dylib is injected into it.
+launchctl unload /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
+launchctl load /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
+
+# Register the app icon and restart SpringBoard so it shows up immediately.
+if [ -x /usr/bin/uicache ]; then
+  /usr/bin/uicache -p "$APP" >/dev/null 2>&1
+fi
+killall -9 SpringBoard >/dev/null 2>&1
+exit 0
