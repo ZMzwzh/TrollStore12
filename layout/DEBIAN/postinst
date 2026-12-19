@@ -1,19 +1,23 @@
 #!/bin/bash
 # TrollStore12 postinst: fix permissions, load the repair daemon, reload installd and respring.
-# Works immediately after installing - no reboot needed.
+# Installs two apps: 巨魔商店 (TrollStore.app) and 插件设置 (TweakSettings.app). Works without rebooting.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH"
 APP="/Applications/TrollStore.app"
+APP2="/Applications/TweakSettings.app"
 LIBDIR="/Library/MobileSubstrate/DynamicLibraries"
 DAEMON_PLIST="/Library/LaunchDaemons/com.qwenwork.trollstore12.repair.plist"
 REPAIR_SH="/usr/libexec/trollstore12-repair.sh"
 MARK_DIR="/var/mobile/Library/Caches/com.qwenwork.trollstore12"
 
-if [ -d "$APP" ]; then
-  chown -R 0:0 "$APP" >/dev/null 2>&1
-  find "$APP" -type d -exec chmod 755 {} + >/dev/null 2>&1
-  find "$APP" -type f -exec chmod 644 {} + >/dev/null 2>&1
-  chmod 755 "$APP/TrollStore12" >/dev/null 2>&1
-fi
+for A in "$APP" "$APP2"; do
+  if [ -d "$A" ]; then
+    chown -R 0:0 "$A" >/dev/null 2>&1
+    find "$A" -type d -exec chmod 755 {} + >/dev/null 2>&1
+    find "$A" -type f -exec chmod 644 {} + >/dev/null 2>&1
+  fi
+done
+[ -f "$APP/TrollStore12" ] && chmod 755 "$APP/TrollStore12" >/dev/null 2>&1
+[ -f "$APP2/TweakSettings" ] && chmod 755 "$APP2/TweakSettings" >/dev/null 2>&1
 
 for f in AppSyncUnified-installd.dylib AppSyncUnified-FrontBoard.dylib; do
   if [ -f "$LIBDIR/$f" ]; then
@@ -41,9 +45,11 @@ if [ -n "$BOOT" ]; then
   chmod 644 "$MARK_DIR/repaired_boot" >/dev/null 2>&1
 fi
 
-# Register the app icon.
+# Register both app icons.
 if [ -x /usr/bin/uicache ]; then
-  /usr/bin/uicache -p "$APP" >/dev/null 2>&1
+  for A in "$APP" "$APP2"; do
+    [ -d "$A" ] && /usr/bin/uicache -p "$A" >/dev/null 2>&1
+  done
 fi
 
 # Install / refresh the boot daemon that reloads installd after every re-jailbreak.
