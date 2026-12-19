@@ -1,0 +1,9 @@
+#!/bin/bash
+# TrollStore12 postrm: reload installd after the signature-bypass dylibs are removed.
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+  launchctl unload /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
+  launchctl load /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
+  killall -9 SpringBoard >/dev/null 2>&1
+fi
+exit 0
