@@ -143,6 +143,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
 @interface TSSettingsViewController () <UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, assign) BOOL amethystInstalled;
+@property (nonatomic, assign) NSInteger daemonStatus; // -1 checking, 0 not running, 1 running
 @end
 
 @implementation TSSettingsViewController
@@ -152,6 +153,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
     self.title = @"设置";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
     self.view.backgroundColor = TS_BG;
+    self.daemonStatus = -1;
 
     UITableView *tv = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
     tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -172,6 +174,24 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self refreshAmethystStatus];
+    [self refreshDaemonStatus];
+}
+
+- (void)refreshDaemonStatus {
+    if (self.daemonStatus == -1) {
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL running = [[TSInstaller shared] pingDaemonWithTimeout:1.5];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSInteger newStatus = running ? 1 : 0;
+            if (weakSelf.daemonStatus != newStatus) {
+                weakSelf.daemonStatus = newStatus;
+                [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:0] withRowAnimation:UITableViewRowAnimationNone];
+            }
+        });
+    });
 }
 
 - (void)refreshAmethystStatus {
@@ -213,7 +233,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
-        return 3;
+        return 4;
     }
     if (section == 1) {
         return 4;
@@ -251,7 +271,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
     v.backgroundColor = [UIColor clearColor];
     NSString *text = nil;
     if (section == 0) {
-        text = @"通过内置签名绕过让未签名 IPA 永久安装，安装和使用过程都不需要重启设备。";
+        text = @"内置签名绕过让未签名 IPA 永久安装；后台安装服务负责执行安装/卸载，并在每次重新越狱后自动重载安装服务、注销一次桌面，让已安装的应用恢复正常。";
     } else if (section == 1) {
         text = @"重启后打开 Amethyst 点一下 Jailbreak 即可，越狱完成后约 30 秒内本应用会自动恢复安装环境，无需再次重启或重装。建议把 Amethyst.ipa 也用本应用安装一次，永久不掉签。";
     } else {
@@ -277,9 +297,18 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
         if (row == 0) {
             title = @"签名绕过"; detail = @"AppSync Unified 116.0";
         } else if (row == 1) {
+            title = @"后台安装服务";
+            if (self.daemonStatus == 1) {
+                detail = @"运行中";
+            } else if (self.daemonStatus == 0) {
+                detail = @"未运行（重新越狱后自动启动）";
+            } else {
+                detail = @"检测中…";
+            }
+        } else if (row == 2) {
             title = @"安装方式"; detail = @"系统安装服务 · 永久保留";
         } else {
-            title = @"重启后自动恢复"; detail = @"已启用";
+            title = @"重启后自动恢复"; detail = @"已启用（重新越狱后约 15~30 秒）";
         }
     } else if (indexPath.section == 1) {
         action = YES;
@@ -295,7 +324,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
         }
     } else {
         if (row == 0) {
-            title = @"版本"; detail = @"1.4.0";
+            title = @"版本"; detail = @"1.5.0";
         } else if (row == 1) {
             title = @"适配设备"; detail = @"iPhone 6 · iOS 12.5.7";
         } else if (row == 2) {
@@ -318,6 +347,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
         } else if (indexPath.row == 2) {
             [[NSNotificationCenter defaultCenter] postNotificationName:TSIPAsChangedNotification object:nil];
             [self refreshAmethystStatus];
+            [self refreshDaemonStatus];
         } else {
             [self helpTapped];
         }
@@ -370,11 +400,11 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
         @"· 也可以用电脑助手（iTunes / 爱思助手）在「文件共享」里放入 IPA；或用 Filza 把 IPA 放到 /var/mobile/Documents/TrollStore，应用页会自动列出。\n"
         @"· 装好的应用永久保留在桌面，无需签名、不会过期。\n\n"
         @"【重启后怎么继续越狱】\n"
-        @"· iOS 12 的内核漏洞必须在重启后由 Amethyst 触发一次，任何插件都无法代替这一步。\n"
-        @"· 打开 Amethyst 点一次 Jailbreak；越狱完成后约 30 秒内，本应用会自动重载安装服务（状态栏/桌面恢复后即可直接装 IPA）。\n"
+        @"· iOS 12 的内核漏洞必须在重启后由 Amethyst 触发一次，任何插件都无法代替这一步；未重新越狱前，越狱环境与伪签名应用都会失效。\n"
+        @"· 打开 Amethyst 点一次 Jailbreak；越狱完成后约 15~30 秒内，本插件会自动重载安装服务并注销一次桌面，之后已安装的应用与巨魔商店都会恢复正常，不需要手动重启或重装。\n"
         @"· 把 Amethyst.ipa 也用本应用安装一份，Amethyst 永久不掉签，重启后随时可以点开重新越狱。\n\n"
         @"【注意】\n"
-        @"· IPA 需未加密、未损坏，且支持 iOS 12 / arm64；要求 iOS 13+ 的 IPA 安装后可能无法打开。\n"
+        @"· IPA 需未解密、未损坏，且支持 iOS 12 / arm64；App Store 加密包、要求 iOS 13+ 或没有 arm64 的 IPA 安装后启动会闪退（导入列表里会用橙色标注）。\n"
         @"· 已安装的应用在重启后无需越狱也能直接打开；只有「再装新 IPA」需要越狱处于激活状态。";
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     [self presentViewController:nav animated:YES completion:nil];
