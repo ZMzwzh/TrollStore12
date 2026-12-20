@@ -220,4 +220,67 @@ static NSData *TSReadAt(int fd, uint64_t offset, size_t length) {
     return out;
 }
 
+- (NSData *)prefixOfEntry:(TSZipEntry *)entry maxBytes:(NSUInteger)maxBytes {
+    if (entry == nil || _fd < 0 || maxBytes == 0) {
+        return nil;
+    }
+    NSData *lh = TSReadAt(_fd, entry.localHeaderOffset, 30);
+    if (lh.length < 30 || TSLE32((const uint8_t *)lh.bytes) != 0x04034b50) {
+        return nil;
+    }
+    const uint8_t *lp = (const uint8_t *)lh.bytes;
+    uint16_t nameLen = TSLE16(lp + 26);
+    uint16_t extraLen = TSLE16(lp + 28);
+    uint64_t dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+    if (entry.compressedSize == 0) {
+        return [NSData data];
+    }
+    if (dataOffset >= _fileSize) {
+        return nil;
+    }
+    if (entry.method == 0) {
+        uint64_t n = MIN((uint64_t)maxBytes, entry.compressedSize);
+        if (dataOffset + n > _fileSize) {
+            return nil;
+        }
+        return TSReadAt(_fd, dataOffset, (size_t)n);
+    }
+    if (entry.method != 8) {
+        return nil;
+    }
+    uint64_t compRead = MIN(entry.compressedSize, (uint64_t)16 * 1024 * 1024);
+    if (dataOffset + compRead > _fileSize) {
+        compRead = _fileSize - dataOffset;
+    }
+    if (compRead == 0) {
+        return nil;
+    }
+    NSData *comp = TSReadAt(_fd, dataOffset, (size_t)compRead);
+    if (comp == nil) {
+        return nil;
+    }
+    NSMutableData *out = [NSMutableData dataWithLength:maxBytes];
+    if (out == nil) {
+        return nil;
+    }
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    zs.next_in = (Bytef *)comp.bytes;
+    zs.avail_in = (uInt)comp.length;
+    zs.next_out = (Bytef *)out.mutableBytes;
+    zs.avail_out = (uInt)out.length;
+    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+        return nil;
+    }
+    int rc = inflate(&zs, Z_SYNC_FLUSH);
+    (void)rc;
+    uLong produced = zs.total_out;
+    inflateEnd(&zs);
+    if (produced == 0) {
+        return nil;
+    }
+    out.length = (NSUInteger)produced;
+    return out;
+}
+
 @end
