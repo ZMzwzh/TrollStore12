@@ -42,7 +42,7 @@ jobs:
       - name: Build package
         run: |
           set -e
-          chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm
+          chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm layout/usr/libexec/trollstore12-watch.sh
           brew install make xz ldid
           export THEOS="$PWD/theos"
           gmake clean package FINALPACKAGE=1
