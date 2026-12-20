@@ -1,7 +1,6 @@
 name: Build TrollStore12
 
 on:
-  push:
   workflow_dispatch:
 
 jobs:
