@@ -4,20 +4,17 @@
 <dict>
 	<key>Label</key>
 	<string>com.qwenwork.trollstore12.repair</string>
-	<key>ProgramArguments</key>
-	<array>
-		<string>/bin/sh</string>
-		<string>/usr/libexec/trollstore12-repair.sh</string>
-	</array>
+	<key>Program</key>
+	<string>/usr/libexec/trollstore12d</string>
 	<key>RunAtLoad</key>
 	<true/>
-	<key>StartInterval</key>
-	<integer>30</integer>
+	<key>KeepAlive</key>
+	<true/>
 	<key>ThrottleInterval</key>
 	<integer>10</integer>
 	<key>StandardOutPath</key>
-	<string>/tmp/trollstore12-repair.log</string>
+	<string>/tmp/trollstore12d.log</string>
 	<key>StandardErrorPath</key>
-	<string>/tmp/trollstore12-repair.log</string>
+	<string>/tmp/trollstore12d.log</string>
 </dict>
 </plist>
