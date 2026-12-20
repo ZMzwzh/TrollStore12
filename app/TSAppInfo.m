@@ -17,6 +17,101 @@ static NSString *TSStringValue(NSDictionary *dict, NSString *key) {
     return [v isKindOfClass:[NSString class]] ? (NSString *)v : nil;
 }
 
+static uint32_t TSInfoBE32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static uint32_t TSInfoLE32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void TSScanThinMachO(const uint8_t *p, size_t avail, BOOL *hasArm64, BOOL *encrypted) {
+    if (avail < 32) {
+        return;
+    }
+    uint32_t magic = TSInfoLE32(p);
+    BOOL is64 = (magic == 0xfeedfacf);
+    if (!is64 && magic != 0xfeedface) {
+        return;
+    }
+    uint32_t cputype = TSInfoLE32(p + 4);
+    if (cputype == 0x0100000c || cputype == 0x0200000c) {
+        *hasArm64 = YES;
+    }
+    if (!is64) {
+        return;
+    }
+    uint32_t ncmds = TSInfoLE32(p + 16);
+    size_t off = 32;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        if (off + 8 > avail) {
+            break;
+        }
+        uint32_t cmd = TSInfoLE32(p + off);
+        uint32_t cmdsize = TSInfoLE32(p + off + 4);
+        if (cmdsize < 8) {
+            break;
+        }
+        if ((cmd == 0x2C || cmd == 0x21) && off + 20 <= avail) {
+            uint32_t cryptid = TSInfoLE32(p + off + 16);
+            if (cryptid != 0) {
+                *encrypted = YES;
+            }
+        }
+        off += cmdsize;
+    }
+}
+
+static void TSAnalyzeMachO(NSData *data, BOOL *checked, BOOL *hasArm64, BOOL *encrypted) {
+    *checked = NO;
+    *hasArm64 = NO;
+    *encrypted = NO;
+    if (data.length < 32) {
+        return;
+    }
+    const uint8_t *p = (const uint8_t *)data.bytes;
+    size_t len = data.length;
+    uint32_t be = TSInfoBE32(p);
+    if (be == 0xcafebabe || be == 0xcafebabf) {
+        uint32_t n = TSInfoBE32(p + 4);
+        *checked = YES;
+        if (n > 64) {
+            n = 64;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            size_t e = 8 + (size_t)i * 20;
+            if (e + 20 > len) {
+                break;
+            }
+            uint32_t cputype = TSInfoBE32(p + e);
+            uint32_t offset = TSInfoBE32(p + e + 8);
+            if (cputype == 0x0100000c || cputype == 0x0200000c) {
+                *hasArm64 = YES;
+                if ((size_t)offset + 32 <= len) {
+                    TSScanThinMachO(p + offset, len - offset, hasArm64, encrypted);
+                }
+            }
+        }
+        return;
+    }
+    uint32_t le = TSInfoLE32(p);
+    if (le == 0xfeedfacf || le == 0xfeedface) {
+        *checked = YES;
+        TSScanThinMachO(p, len, hasArm64, encrypted);
+    }
+}
+
+static void TSFillBinaryInfo(TSAppInfo *ai, NSData *prefix) {
+    if (prefix.length < 32) {
+        return;
+    }
+    BOOL checked = NO, hasArm64 = NO, encrypted = NO;
+    TSAnalyzeMachO(prefix, &checked, &hasArm64, &encrypted);
+    ai.binaryChecked = checked;
+    ai.encrypted = encrypted;
+    ai.noArm64 = checked && !hasArm64;
+}
+
 static NSArray<NSString *> *TSIconBaseNames(NSDictionary *info) {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     id iconsDict = [info objectForKey:@"CFBundleIcons"];
@@ -179,6 +274,16 @@ static TSAppInfo *TSInfoFromPlist(NSDictionary *info, NSString *path) {
         ai.modificationDate = (NSTimeInterval)st.st_mtimespec.tv_sec;
     }
 
+    // Inspect the main executable header: detect App Store encrypted IPAs and missing arm64 slices.
+    NSString *exeName = TSStringValue(info, @"CFBundleExecutable");
+    if (exeName.length > 0) {
+        TSZipEntry *exeEntry = [zip entryNamed:[appDir stringByAppendingPathComponent:exeName]];
+        if (exeEntry != nil) {
+            NSData *exePrefix = [zip prefixOfEntry:exeEntry maxBytes:256 * 1024];
+            TSFillBinaryInfo(ai, exePrefix);
+        }
+    }
+
     NSString *prefix = [appDir stringByAppendingString:@"/"];
     NSMutableArray<NSString *> *topFiles = [NSMutableArray array];
     for (TSZipEntry *e in zip.entries) {
@@ -227,6 +332,22 @@ static TSAppInfo *TSInfoFromPlist(NSDictionary *info, NSString *path) {
     if (ai == nil) {
         return nil;
     }
+    NSString *bundleExe = TSStringValue(info, @"CFBundleExecutable");
+    if (bundleExe.length > 0) {
+        NSString *exePath = [appPath stringByAppendingPathComponent:bundleExe];
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingAtPath:exePath];
+        if (fh != nil) {
+            NSData *exePrefix = nil;
+            @try {
+                exePrefix = [fh readDataOfLength:256 * 1024];
+            } @catch (NSException *ex) {
+                exePrefix = nil;
+            }
+            [fh closeFile];
+            TSFillBinaryInfo(ai, exePrefix);
+        }
+    }
+
     NSArray<NSString *> *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:appPath error:nil];
     NSString *iconFile = TSSelectIconFile(files, info);
     if (iconFile.length > 0) {
