@@ -1,77 +1,42 @@
 #import "TPPrefsLoader.h"
-#import <objc/runtime.h>
-#import <objc/message.h>
-#import <dlfcn.h>
+#import "TPSpecItem.h"
+#import "TPSpecListViewController.h"
 
 @implementation TPEntry
 @end
 
-static char kTPBundleAssocKey;
-
-static void TPEnsurePreferencesLoaded(void) {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        // Load Preferences.framework globally first so PSListController symbols resolve for the bundles we dlopen.
-        dlopen("/System/Library/PrivateFrameworks/Preferences.framework/Preferences", RTLD_LAZY | RTLD_GLOBAL);
-        dlopen("/usr/lib/libprefs.dylib", RTLD_LAZY | RTLD_GLOBAL);
-    });
-}
-
-// Runtime subclass of PSListController that serves a Root.plist from a temporary bundle (for pure-plist pages).
-static Class TPInlineControllerClass(void) {
-    static Class cls = Nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        Class base = NSClassFromString(@"PSListController");
-        if (base == Nil) {
-            return;
-        }
-        Class existing = NSClassFromString(@"TPInlinePrefsController");
-        if (existing != Nil) {
-            cls = existing;
-            return;
-        }
-        cls = objc_allocateClassPair(base, "TPInlinePrefsController", 0);
-        if (cls == Nil) {
-            return;
-        }
-        IMP bundleImp = imp_implementationWithBlock(^NSBundle *(id me) {
-            return objc_getAssociatedObject(me, &kTPBundleAssocKey);
-        });
-        class_addMethod(cls, @selector(bundle), bundleImp, "@@:");
-        IMP specsImp = imp_implementationWithBlock(^id(id me) {
-            id specs = ((id (*)(id, SEL, id, id))objc_msgSend)(me, sel_registerName("loadSpecifiersFromPlistName:target:"), @"Root", me);
-            return specs;
-        });
-        class_addMethod(cls, @selector(specifiers), specsImp, "@@:");
-        objc_registerClassPair(cls);
-    });
-    return cls;
-}
-
-static NSBundle *TPMakeInlineBundle(NSArray *items, NSString *title) {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"tp-inline-%@", NSUUID.UUID.UUIDString]];
-    if (![fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]) {
-        return nil;
-    }
-    NSDictionary *info = @{@"CFBundleIdentifier": @"com.qwenwork.tweaksettings.inline",
-                           @"CFBundleName": @"InlinePrefs",
-                           @"CFBundlePackageType": @"BNDL",
-                           @"CFBundleExecutable": @"InlinePrefs",
-                           @"CFBundleVersion": @"1.0"};
-    [info writeToFile:[dir stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
-    NSMutableDictionary *root = [NSMutableDictionary dictionary];
-    root[@"items"] = items ?: @[];
-    if (title.length > 0) {
-        root[@"title"] = title;
-    }
-    [root writeToFile:[dir stringByAppendingPathComponent:@"Root.plist"] atomically:YES];
-    return [NSBundle bundleWithPath:dir];
-}
-
 static NSError *TPMakeError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"com.qwenwork.tweaksettings" code:code userInfo:@{NSLocalizedDescriptionKey: message ?: @"未知错误"}];
+}
+
+// Finds Root.plist inside a preference bundle and fills plistPath / supported.
+static void TPInspectBundleEntry(TPEntry *e, NSString *bundleIdentifier) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:e.bundlePath error:nil];
+    NSString *found = nil;
+    for (NSString *name in items) {
+        if ([[name lowercaseString] isEqualToString:@"root.plist"]) {
+            found = [e.bundlePath stringByAppendingPathComponent:name];
+            break;
+        }
+    }
+    if (found == nil) {
+        NSString *alt = [e.bundlePath stringByAppendingPathComponent:@"Resources/Root.plist"];
+        if ([fm fileExistsAtPath:alt]) {
+            found = alt;
+        }
+    }
+    e.plistPath = found;
+    e.supported = (found != nil);
+    NSString *bid = bundleIdentifier.length > 0 ? bundleIdentifier : e.detail;
+    if ([bid hasSuffix:@".prefs"]) {
+        e.fallbackDomain = [bid substringToIndex:bid.length - 6];
+    } else {
+        e.fallbackDomain = bid;
+    }
+    if (!e.supported) {
+        e.detail = [NSString stringWithFormat:@"%@ · 非标准 plist 面板，暂不支持", e.detail ?: @""];
+    }
 }
 
 @implementation TPPrefsLoader
@@ -92,14 +57,11 @@ static NSError *TPMakeError(NSInteger code, NSString *message) {
         if (![info isKindOfClass:[NSDictionary class]]) {
             continue;
         }
-        NSString *exe = [info objectForKey:@"CFBundleExecutable"];
-        if (![exe isKindOfClass:[NSString class]] || exe.length == 0 || ![fm fileExistsAtPath:[path stringByAppendingPathComponent:exe]]) {
-            continue;
-        }
         TPEntry *e = [[TPEntry alloc] init];
         e.bundlePath = path;
         id bid = [info objectForKey:@"CFBundleIdentifier"];
-        e.detail = [bid isKindOfClass:[NSString class]] && [(NSString *)bid length] > 0 ? (NSString *)bid : item;
+        NSString *bundleIdentifier = [bid isKindOfClass:[NSString class]] ? (NSString *)bid : item;
+        e.detail = bundleIdentifier;
         id name = [info objectForKey:@"CFBundleDisplayName"];
         if (![name isKindOfClass:[NSString class]] || [(NSString *)name length] == 0) {
             name = [info objectForKey:@"CFBundleName"];
@@ -108,6 +70,7 @@ static NSError *TPMakeError(NSInteger code, NSString *message) {
             name = [item stringByDeletingPathExtension];
         }
         e.name = (NSString *)name;
+        TPInspectBundleEntry(e, bundleIdentifier);
         [result addObject:e];
         byBundleName[[item stringByDeletingPathExtension]] = e;
     }
@@ -145,6 +108,7 @@ static NSError *TPMakeError(NSInteger code, NSString *message) {
                     e.bundlePath = path;
                     e.detail = key;
                     e.name = key;
+                    TPInspectBundleEntry(e, key);
                     [result addObject:e];
                     [byBundleName setObject:e forKey:key];
                 }
@@ -157,6 +121,7 @@ static NSError *TPMakeError(NSInteger code, NSString *message) {
                 e.inlineItems = (NSArray *)itemsObj;
                 e.name = label.length > 0 ? label : [item stringByDeletingPathExtension];
                 e.detail = @"PreferenceLoader 面板";
+                e.supported = YES;
                 [result addObject:e];
             }
         }
@@ -169,84 +134,25 @@ static NSError *TPMakeError(NSInteger code, NSString *message) {
 }
 
 + (UIViewController *)controllerForEntry:(TPEntry *)entry error:(NSError **)error {
-    TPEnsurePreferencesLoaded();
-    if (NSClassFromString(@"PSListController") == Nil) {
-        if (error) *error = TPMakeError(50, @"系统缺少 Preferences 框架，无法显示设置面板。");
+    if (!entry.supported) {
+        if (error) *error = TPMakeError(70, @"这个插件的设置面板不是标准的 plist 形式（缺少 Root.plist），暂时无法在独立应用里显示。可以改用插件自带的设置入口。");
         return nil;
     }
-    UIViewController *vc = nil;
+    NSArray<TPSpecItem *> *items = nil;
+    NSString *title = entry.name;
     if (entry.isInline) {
-        Class cls = TPInlineControllerClass();
-        if (cls == Nil) {
-            if (error) *error = TPMakeError(51, @"无法创建设置面板控制器。");
-            return nil;
-        }
-        NSBundle *bundle = TPMakeInlineBundle(entry.inlineItems, entry.name);
-        if (bundle == nil) {
-            if (error) *error = TPMakeError(52, @"无法准备设置面板资源。");
-            return nil;
-        }
-        id obj = nil;
-        NSString *failReason = nil;
-        @try {
-            obj = [[cls alloc] init];
-        } @catch (NSException *ex) {
-            failReason = ex.reason ?: ex.name;
-        }
-        if (obj == nil) {
-            if (error) *error = TPMakeError(53, [NSString stringWithFormat:@"初始化设置面板失败：%@", failReason ?: @"未知错误"]);
-            return nil;
-        }
-        objc_setAssociatedObject(obj, &kTPBundleAssocKey, bundle, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if ([(id)obj respondsToSelector:@selector(setTitle:)]) {
-            [(id)obj setTitle:entry.name];
-        }
-        vc = (UIViewController *)obj;
+        items = [TPSpecItem itemsFromArray:entry.inlineItems fallbackDomain:nil error:error];
     } else {
-        NSBundle *bundle = [NSBundle bundleWithPath:entry.bundlePath];
-        if (bundle == nil) {
-            if (error) *error = TPMakeError(54, @"无法读取这个插件的设置包。");
-            return nil;
-        }
-        NSError *loadErr = nil;
-        if (![bundle isLoaded] && ![bundle loadAndReturnError:&loadErr]) {
-            if (error) *error = TPMakeError(55, [NSString stringWithFormat:@"加载设置包失败：%@", loadErr.localizedDescription ?: @"未知错误"]);
-            return nil;
-        }
-        Class cls = [bundle principalClass];
-        if (cls == Nil) {
-            id clsName = [[bundle infoDictionary] objectForKey:@"NSPrincipalClass"];
-            if ([clsName isKindOfClass:[NSString class]]) {
-                cls = NSClassFromString((NSString *)clsName);
-            }
-        }
-        if (cls == Nil) {
-            if (error) *error = TPMakeError(56, @"设置包里找不到界面类（NSPrincipalClass）。");
-            return nil;
-        }
-        id obj = nil;
-        @try {
-            obj = [[cls alloc] init];
-        } @catch (NSException *ex) {
-            if (error) *error = TPMakeError(57, [NSString stringWithFormat:@"初始化设置界面失败：%@", ex.reason ?: ex.name]);
-            return nil;
-        }
-        if (![obj isKindOfClass:[UIViewController class]]) {
-            if (error) *error = TPMakeError(58, @"这个设置包的入口不是界面控制器。");
-            return nil;
-        }
-        vc = (UIViewController *)obj;
-        if (vc.title.length == 0) {
-            vc.title = entry.name;
-        }
+        items = [TPSpecItem itemsFromPlistAtPath:entry.plistPath fallbackDomain:entry.fallbackDomain title:&title error:error];
     }
-
+    if (items == nil) {
+        return nil;
+    }
+    TPSpecListViewController *vc = [[TPSpecListViewController alloc] initWithTitle:(title.length > 0 ? title : entry.name) items:items];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    if (vc.navigationItem.leftBarButtonItem == nil) {
-        vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                                                            target:nav
-                                                                                            action:@selector(tpDismissSelf)];
-    }
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                                                        target:nav
+                                                                                        action:@selector(tpDismissSelf)];
     return nav;
 }
 
