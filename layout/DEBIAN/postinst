@@ -1,13 +1,13 @@
 #!/bin/bash
-# TrollStore12 postinst: fix permissions, load the repair daemon, reload installd and respring.
-# Installs two apps: 巨魔商店 (TrollStore.app) and 插件设置 (TweakSettings.app). Works without rebooting.
+# TrollStore12 postinst: permissions, icon cache refresh, root helper daemon (trollstore12d), installd reload, respring.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH"
 APP="/Applications/TrollStore.app"
 APP2="/Applications/TweakSettings.app"
 LIBDIR="/Library/MobileSubstrate/DynamicLibraries"
 DAEMON_PLIST="/Library/LaunchDaemons/com.qwenwork.trollstore12.repair.plist"
-REPAIR_SH="/usr/libexec/trollstore12-repair.sh"
+DAEMON_BIN="/usr/libexec/trollstore12d"
 MARK_DIR="/var/mobile/Library/Caches/com.qwenwork.trollstore12"
+SPOOL_DIR="$MARK_DIR/spool"
 
 for A in "$APP" "$APP2"; do
   if [ -d "$A" ]; then
@@ -18,6 +18,13 @@ for A in "$APP" "$APP2"; do
 done
 [ -f "$APP/TrollStore12" ] && chmod 755 "$APP/TrollStore12" >/dev/null 2>&1
 [ -f "$APP2/TweakSettings" ] && chmod 755 "$APP2/TweakSettings" >/dev/null 2>&1
+
+if [ -f "$DAEMON_BIN" ]; then
+  chown 0:0 "$DAEMON_BIN" >/dev/null 2>&1
+  chmod 755 "$DAEMON_BIN" >/dev/null 2>&1
+fi
+# Clean up the old shell based helper from previous versions.
+rm -f /usr/libexec/trollstore12-repair.sh >/dev/null 2>&1
 
 for f in AppSyncUnified-installd.dylib AppSyncUnified-FrontBoard.dylib; do
   if [ -f "$LIBDIR/$f" ]; then
@@ -31,28 +38,32 @@ for f in AppSyncUnified-installd.plist AppSyncUnified-FrontBoard.plist; do
     chmod 644 "$LIBDIR/$f" >/dev/null 2>&1
   fi
 done
-
-[ -f "$REPAIR_SH" ] && chmod 755 "$REPAIR_SH" >/dev/null 2>&1
 [ -f "$DAEMON_PLIST" ] && chmod 644 "$DAEMON_PLIST" >/dev/null 2>&1
 
-# Remember that this boot was already repaired, so the boot daemon does not immediately respring again.
+# Shared spool directory used by the app and the root daemon.
+mkdir -p "$SPOOL_DIR" >/dev/null 2>&1
+chown -R mobile:mobile "$MARK_DIR" >/dev/null 2>&1
+chmod 755 "$MARK_DIR" "$SPOOL_DIR" >/dev/null 2>&1
+
+# Remember that this boot was already repaired, so the daemon does not respring again right now.
 BOOT=$(sysctl -n kern.boottime 2>/dev/null | awk '{print $4}' | tr -d ',')
 if [ -n "$BOOT" ]; then
-  mkdir -p "$MARK_DIR" >/dev/null 2>&1
   echo "$BOOT" > "$MARK_DIR/repaired_boot" 2>/dev/null
-  chown -R mobile:mobile "$MARK_DIR" >/dev/null 2>&1
-  chmod 755 "$MARK_DIR" >/dev/null 2>&1
+  chown mobile:mobile "$MARK_DIR/repaired_boot" >/dev/null 2>&1
   chmod 644 "$MARK_DIR/repaired_boot" >/dev/null 2>&1
 fi
 
-# Register both app icons.
+# Register both app icons and refresh the icon cache (so an updated icon shows up immediately).
 if [ -x /usr/bin/uicache ]; then
   for A in "$APP" "$APP2"; do
     [ -d "$A" ] && /usr/bin/uicache -p "$A" >/dev/null 2>&1
   done
 fi
+if [ -x /amethyst/jbutil ]; then
+  /amethyst/jbutil --refresh-icon-cache >/dev/null 2>&1
+fi
 
-# Install / refresh the boot daemon that reloads installd after every re-jailbreak.
+# Install / refresh the root helper daemon.
 if [ -f "$DAEMON_PLIST" ]; then
   launchctl unload "$DAEMON_PLIST" >/dev/null 2>&1
   launchctl load "$DAEMON_PLIST" >/dev/null 2>&1
