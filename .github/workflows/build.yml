@@ -42,7 +42,7 @@ jobs:
       - name: Build package
         run: |
           set -e
-          chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm layout/usr/libexec/trollstore12-repair.sh
+          chmod +x layout/DEBIAN/postinst layout/DEBIAN/postrm
           brew install make xz ldid
           export THEOS="$PWD/theos"
           gmake clean package FINALPACKAGE=1
@@ -69,6 +69,10 @@ jobs:
           echo "=== second app ==="
           file Applications/TweakSettings.app/TweakSettings
           lipo -info Applications/TweakSettings.app/TweakSettings
+          echo "=== helper daemon ==="
+          file usr/libexec/trollstore12d
+          lipo -info usr/libexec/trollstore12d
+          ldid -e usr/libexec/trollstore12d | head -40
 
       - name: Upload .deb
         uses: actions/upload-artifact@v4
