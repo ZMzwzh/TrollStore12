@@ -105,6 +105,11 @@ static id TSDefaultWorkspace(void) {
     return result;
 }
 
+- (BOOL)pingDaemonWithTimeout:(NSTimeInterval)timeout {
+    NSDictionary *res = [self runDaemonJob:@{@"cmd": @"ping"} ipaPath:nil ackTimeout:timeout resultTimeout:3.0];
+    return res != nil && [res[@"ok"] boolValue];
+}
+
 #pragma mark - Direct fallbacks
 
 - (NSString *)directInstallIPA:(NSString *)tmpIPA bundleID:(NSString *)bundleID {
