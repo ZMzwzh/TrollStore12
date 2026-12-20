@@ -14,4 +14,6 @@
 - (instancetype)initWithPath:(NSString *)path;
 - (TSZipEntry *)entryNamed:(NSString *)name;
 - (NSData *)dataForEntry:(TSZipEntry *)entry maxSize:(NSUInteger)maxSize;
+// Reads only the first maxBytes of an entry (used to inspect Mach-O headers without inflating whole binaries).
+- (NSData *)prefixOfEntry:(TSZipEntry *)entry maxBytes:(NSUInteger)maxBytes;
 @end
