@@ -1,9 +1,9 @@
 #!/bin/bash
-# TrollStore12 postrm: unload the repair daemon and reload installd after the dylibs are removed.
+# TrollStore12 postrm: unload the helper daemon and reload installd after the dylibs are removed.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH"
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
   launchctl unload /Library/LaunchDaemons/com.qwenwork.trollstore12.repair.plist >/dev/null 2>&1
-  rm -f /var/mobile/Library/Caches/com.qwenwork.trollstore12/repaired_boot >/dev/null 2>&1
+  rm -rf /var/mobile/Library/Caches/com.qwenwork.trollstore12 >/dev/null 2>&1
   launchctl unload /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
   launchctl load /System/Library/LaunchDaemons/com.apple.mobile.installd.plist >/dev/null 2>&1
   killall -9 installd >/dev/null 2>&1
