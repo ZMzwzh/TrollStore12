@@ -332,12 +332,30 @@
 
 #pragma mark - Install / Delete / Open / Uninstall
 
+- (NSArray<NSString *> *)installWarningsForInfo:(TSAppInfo *)info {
+    NSMutableArray<NSString *> *warnings = [NSMutableArray array];
+    if (TSRequiresNewerOS(info.minimumOS)) {
+        [warnings addObject:[NSString stringWithFormat:@"要求 iOS %@ 或更高，高于本机 12.5.7，安装后可能无法打开", info.minimumOS]];
+    }
+    if (info.encrypted) {
+        [warnings addObject:@"主程序是 App Store 加密（未解密）的，安装后启动会闪退，请换用已解密的 IPA"];
+    } else if (info.noArm64) {
+        [warnings addObject:@"主程序不包含 arm64 架构，无法在 iPhone 6 上运行"];
+    }
+    return warnings;
+}
+
 - (void)requestInstall:(TSAppInfo *)info {
     if (self.installing) {
         return;
     }
-    if (TSRequiresNewerOS(info.minimumOS)) {
-        NSString *msg = [NSString stringWithFormat:@"此 IPA 要求 iOS %@ 或更高，高于本机 12.5.7，安装后可能无法打开。\n\n仍要安装吗？", info.minimumOS];
+    NSArray<NSString *> *warnings = [self installWarningsForInfo:info];
+    if (warnings.count > 0) {
+        NSMutableString *msg = [NSMutableString stringWithString:@"检测到以下问题：\n"];
+        for (NSString *w in warnings) {
+            [msg appendFormat:@"· %@\n", w];
+        }
+        [msg appendString:@"\n仍要安装吗？"];
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"安装「%@」？", info.name]
                                                                    message:msg
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -368,8 +386,17 @@
             weakSelf.installing = NO;
             [TSHudView hide];
             if (ok) {
-                UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"安装成功"
-                                                                           message:[NSString stringWithFormat:@"「%@」已永久安装到桌面，可以直接打开。", info.name]
+                NSString *title = @"安装成功";
+                NSString *msg = [NSString stringWithFormat:@"「%@」已永久安装到桌面，可以直接打开。", info.name];
+                if (info.encrypted) {
+                    title = @"已安装，但可能闪退";
+                    msg = [NSString stringWithFormat:@"「%@」已安装到桌面，但检测到主程序未解密（App Store 加密包），启动会闪退。请换用已解密的 IPA 重新安装。", info.name];
+                } else if (info.noArm64) {
+                    title = @"已安装，但可能闪退";
+                    msg = [NSString stringWithFormat:@"「%@」已安装到桌面，但主程序不包含 arm64 架构，无法在 iPhone 6 上运行。", info.name];
+                }
+                UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+                                                                           message:msg
                                                                     preferredStyle:UIAlertControllerStyleAlert];
                 [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
                 [weakSelf presentViewController:ac animated:YES completion:nil];
