@@ -14,11 +14,10 @@
 	</array>
 	<key>com.apple.security.exception.mach-lookup.global-name</key>
 	<array>
+		<string>com.apple.mobile.installation_proxy</string>
 		<string>com.apple.mobile.installd</string>
 	</array>
 	<key>com.apple.springboard.debugapplications</key>
-	<true/>
-	<key>platform-application</key>
 	<true/>
 	<key>get-task-allow</key>
 	<true/>
