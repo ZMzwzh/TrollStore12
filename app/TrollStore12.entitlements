@@ -17,9 +17,28 @@
 		<string>com.apple.mobile.installation_proxy</string>
 		<string>com.apple.mobile.installd</string>
 	</array>
+	<key>com.apple.security.exception.files.absolute-path.read-only</key>
+	<array>
+		<string>/var/containers/Bundle/Application/</string>
+		<string>/private/var/containers/Bundle/Application/</string>
+		<string>/Applications/</string>
+		<string>/Library/</string>
+	</array>
+	<key>com.apple.security.exception.files.absolute-path.read-write</key>
+	<array>
+		<string>/var/mobile/Documents/TrollStore/</string>
+		<string>/private/var/mobile/Documents/TrollStore/</string>
+		<string>/var/mobile/Library/Caches/com.qwenwork.trollstore12/</string>
+		<string>/private/var/mobile/Library/Caches/com.qwenwork.trollstore12/</string>
+		<string>/tmp/</string>
+		<string>/private/tmp/</string>
+		<string>/Library/MobileSubstrate/DynamicLibraries/</string>
+	</array>
 	<key>com.apple.springboard.debugapplications</key>
 	<true/>
 	<key>get-task-allow</key>
+	<true/>
+	<key>platform-application</key>
 	<true/>
 	<key>task_for_pid-allow</key>
 	<true/>
