@@ -1,8 +1,8 @@
 Package: com.qwenwork.trollstore12
 Name: 巨魔商店（TrollStore 12）+ 插件设置
-Version: 1.4.0
+Version: 1.5.0
 Architecture: iphoneos-arm
-Description: 类巨魔商店：仿原版 TrollStore 界面，导入 IPA 自动安装并永久保留。1.4.0 修复「系统安装接口无法与帮助程序通讯」：App 恢复 platform-application 并补齐 com.apple.mobile.installation_proxy / installd 的 mach-lookup 例外与文件访问例外；新增 root 安装守护 /usr/libexec/trollstore12d（platform-application + mobileinstall SPI，走官方 appinst 同款安装环境，负责每次重新越狱后重载 installd 以及执行 App 提交的安装/卸载任务）。独立应用「插件设置」用原生控件渲染 PreferenceBundle / PreferenceLoader 的 plist 面板，无需 PreferenceLoader。内置官方 AppSync Unified 116.0 签名绕过，适配 iPhone 6 / iOS 12.5.7（arm64）。
+Description: 类巨魔商店：仿原版 TrollStore 界面，导入 IPA 自动安装并永久保留。1.5.0：新增越狱守护脚本 trollstore12-watch（/bin/sh 方式由 launchd 每 15 秒运行，未越狱自动跳过），Amethyst 重新越狱后自动重载 installd 并注销一次桌面，恢复安装服务与 AppSync FrontBoard 钩子（修复重启后巨魔安装的应用打不开/闪退）；守护脚本自动拉起并保活 root 安装守护 trollstore12d；设置页新增「后台安装服务」运行状态检测；导入 IPA 时解析主程序 Mach-O，识别并提示未解密（App Store 加密）或缺少 arm64 的 IPA，避免安装后闪退。独立应用「插件设置」用原生控件渲染 PreferenceBundle / PreferenceLoader 的 plist 面板，无需 PreferenceLoader。内置官方 AppSync Unified 116.0 签名绕过，适配 iPhone 6 / iOS 12.5.7（arm64）。
 Maintainer: qwenwork
 Author: qwenwork
 Section: Tweaks
