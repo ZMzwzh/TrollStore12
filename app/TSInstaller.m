@@ -97,19 +97,27 @@ static id TSDefaultWorkspace(void) {
     if (!ok) {
         void *h = dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_LAZY);
         if (h != NULL) {
-            NSDictionary *miOptions = @{@"ApplicationType": @"User", @"PackageType": @"Developer"};
+            NSArray<NSDictionary *> *miOptionSets = @[@{@"ApplicationType": @"User", @"PackageType": @"Developer"},
+                                                      @{@"ApplicationType": @"User"}];
+            NSDictionary *miOptions = miOptionSets.firstObject;
             TSMobileInstallationInstallFn mi = (TSMobileInstallationInstallFn)dlsym(h, "MobileInstallationInstall");
             if (mi != NULL) {
-                int r = -999;
-                @try {
-                    r = mi((__bridge CFStringRef)tmpIPA, (__bridge CFDictionaryRef)miOptions, NULL, (__bridge CFStringRef)tmpIPA);
-                } @catch (NSException *ex) {
-                    r = -998;
+                int lastRet = -999;
+                for (NSDictionary *opts in miOptionSets) {
+                    int r = -999;
+                    @try {
+                        r = mi((__bridge CFStringRef)tmpIPA, (__bridge CFDictionaryRef)opts, NULL, (__bridge CFStringRef)tmpIPA);
+                    } @catch (NSException *ex) {
+                        r = -998;
+                    }
+                    lastRet = r;
+                    if (r == 0) {
+                        ok = YES;
+                        break;
+                    }
                 }
-                if (r == 0) {
-                    ok = YES;
-                } else {
-                    [log addObject:[NSString stringWithFormat:@"MobileInstallationInstall 返回 %d", r]];
+                if (!ok) {
+                    [log addObject:[NSString stringWithFormat:@"MobileInstallationInstall 返回 %d", lastRet]];
                 }
             } else {
                 [log addObject:@"MobileInstallationInstall 符号不存在"];
