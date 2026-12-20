@@ -91,9 +91,17 @@
     if (info.fileSize > 0) {
         [parts addObject:TSFormatSize(info.fileSize)];
     }
-    BOOL warn = TSRequiresNewerOS(info.minimumOS);
-    if (warn) {
+    BOOL warn = NO;
+    if (TSRequiresNewerOS(info.minimumOS)) {
+        warn = YES;
         [parts addObject:[NSString stringWithFormat:@"需 iOS %@", info.minimumOS]];
+    }
+    if (info.encrypted) {
+        warn = YES;
+        [parts addObject:@"未解密·启动会闪退"];
+    } else if (info.noArm64) {
+        warn = YES;
+        [parts addObject:@"无 arm64"];
     }
     self.subtitleLabel.text = [parts componentsJoinedByString:@" · "];
     self.subtitleLabel.textColor = warn ? TS_ORANGE : TS_SUBTEXT;
