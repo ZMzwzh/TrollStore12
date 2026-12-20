@@ -301,7 +301,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
             if (self.daemonStatus == 1) {
                 detail = @"运行中";
             } else if (self.daemonStatus == 0) {
-                detail = @"未运行（重新越狱后自动启动）";
+                detail = @"未运行（越狱后自动启动）";
             } else {
                 detail = @"检测中…";
             }
