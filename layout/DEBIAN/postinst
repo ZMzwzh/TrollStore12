@@ -1,11 +1,12 @@
 #!/bin/bash
-# TrollStore12 postinst: permissions, icon cache refresh, root helper daemon (trollstore12d), installd reload, respring.
+# TrollStore12 postinst: permissions, icon cache refresh, watcher + root helper daemon, installd reload, respring.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:$PATH"
 APP="/Applications/TrollStore.app"
 APP2="/Applications/TweakSettings.app"
 LIBDIR="/Library/MobileSubstrate/DynamicLibraries"
 DAEMON_PLIST="/Library/LaunchDaemons/com.qwenwork.trollstore12.repair.plist"
 DAEMON_BIN="/usr/libexec/trollstore12d"
+WATCH_SH="/usr/libexec/trollstore12-watch.sh"
 MARK_DIR="/var/mobile/Library/Caches/com.qwenwork.trollstore12"
 SPOOL_DIR="$MARK_DIR/spool"
 
@@ -23,8 +24,10 @@ if [ -f "$DAEMON_BIN" ]; then
   chown 0:0 "$DAEMON_BIN" >/dev/null 2>&1
   chmod 755 "$DAEMON_BIN" >/dev/null 2>&1
 fi
-# Clean up the old shell based helper from previous versions.
-rm -f /usr/libexec/trollstore12-repair.sh >/dev/null 2>&1
+if [ -f "$WATCH_SH" ]; then
+  chown 0:0 "$WATCH_SH" >/dev/null 2>&1
+  chmod 755 "$WATCH_SH" >/dev/null 2>&1
+fi
 
 for f in AppSyncUnified-installd.dylib AppSyncUnified-FrontBoard.dylib; do
   if [ -f "$LIBDIR/$f" ]; then
@@ -45,7 +48,12 @@ mkdir -p "$SPOOL_DIR" >/dev/null 2>&1
 chown -R mobile:mobile "$MARK_DIR" >/dev/null 2>&1
 chmod 755 "$MARK_DIR" "$SPOOL_DIR" >/dev/null 2>&1
 
-# Remember that this boot was already repaired, so the daemon does not respring again right now.
+# Stop an older helper daemon instance from a previous version and clear its state files.
+launchctl unload "$DAEMON_PLIST" >/dev/null 2>&1
+killall -9 trollstore12d >/dev/null 2>&1
+rm -f "$MARK_DIR/trollstore12d.pid" "$MARK_DIR/rw_since" >/dev/null 2>&1
+
+# Remember that this boot was already repaired, so the watcher does not respring again right now.
 BOOT=$(sysctl -n kern.boottime 2>/dev/null | awk '{print $4}' | tr -d ',')
 if [ -n "$BOOT" ]; then
   echo "$BOOT" > "$MARK_DIR/repaired_boot" 2>/dev/null
@@ -53,7 +61,7 @@ if [ -n "$BOOT" ]; then
   chmod 644 "$MARK_DIR/repaired_boot" >/dev/null 2>&1
 fi
 
-# Register both app icons and refresh the icon cache (so an updated icon shows up immediately).
+# Register both app icons and refresh the icon cache.
 if [ -x /usr/bin/uicache ]; then
   for A in "$APP" "$APP2"; do
     [ -d "$A" ] && /usr/bin/uicache -p "$A" >/dev/null 2>&1
@@ -61,12 +69,6 @@ if [ -x /usr/bin/uicache ]; then
 fi
 if [ -x /amethyst/jbutil ]; then
   /amethyst/jbutil --refresh-icon-cache >/dev/null 2>&1
-fi
-
-# Install / refresh the root helper daemon.
-if [ -f "$DAEMON_PLIST" ]; then
-  launchctl unload "$DAEMON_PLIST" >/dev/null 2>&1
-  launchctl load "$DAEMON_PLIST" >/dev/null 2>&1
 fi
 
 # Reload installd right now so AppSyncUnified-installd.dylib is active without rebooting.
@@ -78,4 +80,9 @@ killall -9 mobile_installation_proxy >/dev/null 2>&1
 killall -9 backboardd >/dev/null 2>&1
 sleep 1
 killall -9 SpringBoard >/dev/null 2>&1
+
+# Install / start the watcher job; its first run launches the root helper daemon.
+if [ -f "$DAEMON_PLIST" ]; then
+  launchctl load "$DAEMON_PLIST" >/dev/null 2>&1
+fi
 exit 0
