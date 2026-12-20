@@ -218,6 +218,10 @@ int main(int argc, char *argv[]) {
         chown(kBaseDir.fileSystemRepresentation, 501, 501);
         chown(kSpoolDir.fileSystemRepresentation, 501, 501);
         chmod(kSpoolDir.fileSystemRepresentation, 0755);
+        NSString *pidPath = [kBaseDir stringByAppendingPathComponent:@"trollstore12d.pid"];
+        NSString *pidText = [NSString stringWithFormat:@"%d\n", (int)getpid()];
+        [pidText writeToFile:pidPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        chown(pidPath.fileSystemRepresentation, 501, 501);
         TSRepairIfNeeded();
         for (;;) {
             @autoreleasepool {
