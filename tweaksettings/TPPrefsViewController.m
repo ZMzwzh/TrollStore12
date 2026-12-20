@@ -82,9 +82,24 @@
     self.refreshControl = rc;
 }
 
+- (void)checkLastCrash {
+    NSString *path = @"/tmp/ts12_last_crash.txt";
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (text.length == 0) {
+        return;
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    NSString *preview = text.length > 700 ? [text substringToIndex:700] : text;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"上次打开设置面板时发生异常"
+                                                               message:[NSString stringWithFormat:@"已记录以下信息（可截图发给开发者）：\n%@", preview]
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadEntries];
+    [self checkLastCrash];
 }
 
 - (void)reloadEntries {
@@ -157,15 +172,15 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return 78.0;
+    return 96.0;
 }
 
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
     UIView *v = [[UIView alloc] initWithFrame:CGRectZero];
     v.backgroundColor = [UIColor clearColor];
-    NSString *text = @"这里直接加载 /Library/PreferenceBundles 和 PreferenceLoader 里的插件设置面板，不需要安装 PreferenceLoader。点开即可修改插件选项，修改会立即写入该插件的偏好设置。";
+    NSString *text = @"这里直接读取 /Library/PreferenceBundles 的 Root.plist 和 PreferenceLoader 的 plist 面板，用系统原生控件显示开关 / 滑块 / 列表 / 输入框，直接读写插件偏好设置，不需要 PreferenceLoader。需要插件代码执行的按钮（选图、修复等）不会在这里运行。";
     UILabel *l = TSMakeSectionLabel(text, 12.0);
-    l.frame = CGRectMake(32.0, 5.0, tableView.bounds.size.width - 64.0, 68.0);
+    l.frame = CGRectMake(32.0, 5.0, tableView.bounds.size.width - 64.0, 86.0);
     l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [v addSubview:l];
     return v;
