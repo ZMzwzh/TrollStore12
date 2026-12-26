@@ -340,13 +340,26 @@
     if (info.encrypted) {
         [warnings addObject:@"主程序是 App Store 加密（未解密）的，安装后启动会闪退，请换用已解密的 IPA"];
     } else if (info.noArm64) {
-        [warnings addObject:@"主程序不包含 arm64 架构，无法在 iPhone 6 上运行"];
+        [warnings addObject:info.arm64eOnly
+            ? @"主程序只有 arm64e 架构（需要 A12 及以上设备），iPhone 6 无法安装/运行"
+            : @"主程序不包含 arm64 架构，无法在 iPhone 6 上安装/运行"];
     }
     return warnings;
 }
 
 - (void)requestInstall:(TSAppInfo *)info {
     if (self.installing) {
+        return;
+    }
+    // Incompatible architecture: installd would reject it with "Failed to find matching arch", so stop here with a clear reason.
+    if (info.noArm64) {
+        NSString *why = info.arm64eOnly
+            ? @"该 IPA 的主程序只包含 arm64e 切片（arm64e 仅 A12 及以上设备支持），iPhone 6（A8 / arm64）无法安装或运行。"
+            : @"该 IPA 的主程序不包含 arm64 切片（可能是 32 位或其它架构），iPhone 6 / iOS 12 无法安装或运行。";
+        NSString *msg = [NSString stringWithFormat:@"%@\n\n安装时之所以报 Failed to find matching arch for FAT input file，就是因为系统找不到可用的 arm64 架构——这不是安装器的问题，换一个包含 arm64 切片的 IPA 即可正常安装。", why];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"无法安装：架构不兼容" message:msg preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好的" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
         return;
     }
     NSArray<NSString *> *warnings = [self installWarningsForInfo:info];
@@ -392,8 +405,8 @@
                     title = @"已安装，但可能闪退";
                     msg = [NSString stringWithFormat:@"「%@」已安装到桌面，但检测到主程序未解密（App Store 加密包），启动会闪退。请换用已解密的 IPA 重新安装。", info.name];
                 } else if (info.noArm64) {
-                    title = @"已安装，但可能闪退";
-                    msg = [NSString stringWithFormat:@"「%@」已安装到桌面，但主程序不包含 arm64 架构，无法在 iPhone 6 上运行。", info.name];
+                    title = @"已安装，但无法运行";
+                    msg = [NSString stringWithFormat:@"「%@」已安装到桌面，但主程序%@，无法在 iPhone 6 上运行，请换用包含 arm64 的 IPA。", info.name, info.arm64eOnly ? @"只有 arm64e 架构（需 A12 及以上）" : @"不包含 arm64 架构"];
                 }
                 UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
                                                                            message:msg
