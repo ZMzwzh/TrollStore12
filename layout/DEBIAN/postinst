@@ -61,14 +61,13 @@ if [ -n "$BOOT" ]; then
   chmod 644 "$MARK_DIR/repaired_boot" >/dev/null 2>&1
 fi
 
-# Register both app icons and refresh the icon cache.
+# Register both app icons and refresh the icon cache (same way Amethyst itself does: uicache --all + base hook).
 if [ -x /usr/bin/uicache ]; then
-  for A in "$APP" "$APP2"; do
-    [ -d "$A" ] && /usr/bin/uicache -p "$A" >/dev/null 2>&1
-  done
-fi
-if [ -x /amethyst/jbutil ]; then
-  /amethyst/jbutil --refresh-icon-cache >/dev/null 2>&1
+  if [ -f /usr/lib/base_hook.dylib ]; then
+    DYLD_INSERT_LIBRARIES=/usr/lib/base_hook.dylib /usr/bin/uicache --all >/dev/null 2>&1
+  else
+    /usr/bin/uicache --all >/dev/null 2>&1
+  fi
 fi
 
 # Reload installd right now so AppSyncUnified-installd.dylib is active without rebooting.
