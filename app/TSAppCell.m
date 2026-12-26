@@ -101,7 +101,7 @@
         [parts addObject:@"未解密·启动会闪退"];
     } else if (info.noArm64) {
         warn = YES;
-        [parts addObject:@"无 arm64"];
+        [parts addObject:info.arm64eOnly ? @"仅 arm64e·不兼容" : @"无 arm64·不兼容"];
     }
     self.subtitleLabel.text = [parts componentsJoinedByString:@" · "];
     self.subtitleLabel.textColor = warn ? TS_ORANGE : TS_SUBTEXT;
