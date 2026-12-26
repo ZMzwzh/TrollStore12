@@ -2,6 +2,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <unistd.h>
 
 // Declared with a private name so the compiler emits plain objc_msgSend calls; the real class is looked up at runtime.
 @interface TSWorkspace : NSObject
@@ -57,9 +58,14 @@ static id TSDefaultWorkspace(void) {
     }
     if (ipaPath.length > 0) {
         NSString *dst = [jobDir stringByAppendingPathComponent:@"app.ipa"];
-        if (![fm copyItemAtPath:ipaPath toPath:dst error:nil]) {
-            [fm removeItemAtPath:jobDir error:nil];
-            return nil;
+        // A hardlink is instant and saves a full IPA copy. installd only removes the spool name after extracting,
+        // so the original IPA in Documents/IPAs stays intact.
+        int linked = link(ipaPath.fileSystemRepresentation, dst.fileSystemRepresentation);
+        if (linked != 0) {
+            if (![fm copyItemAtPath:ipaPath toPath:dst error:nil]) {
+                [fm removeItemAtPath:jobDir error:nil];
+                return nil;
+            }
         }
     }
     NSMutableDictionary *req = [request mutableCopy];
@@ -108,6 +114,14 @@ static id TSDefaultWorkspace(void) {
 - (BOOL)pingDaemonWithTimeout:(NSTimeInterval)timeout {
     NSDictionary *res = [self runDaemonJob:@{@"cmd": @"ping"} ipaPath:nil ackTimeout:timeout resultTimeout:3.0];
     return res != nil && [res[@"ok"] boolValue];
+}
+
+- (BOOL)isArchMismatchMessage:(NSString *)msg {
+    if (msg.length == 0) {
+        return NO;
+    }
+    return [msg rangeOfString:@"matching arch" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+           [msg rangeOfString:@"FAT input" options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
 #pragma mark - Direct fallbacks
@@ -211,7 +225,15 @@ static id TSDefaultWorkspace(void) {
             return YES;
         }
         NSString *msg = [daemonResult[@"message"] isKindOfClass:[NSString class]] ? daemonResult[@"message"] : @"";
-        if (error) *error = TSMakeError(30, [NSString stringWithFormat:@"后台安装服务：%@", msg.length > 0 ? msg : @"返回失败"]);
+        if (msg.length == 0) {
+            msg = @"返回失败";
+        }
+        if ([self isArchMismatchMessage:msg]) {
+            NSString *friendly = [NSString stringWithFormat:@"该 IPA 的架构与本机不兼容：iPhone 6 需要含 arm64 切片的二进制，仅 arm64e 或其它架构的包会被系统拒绝安装。请换用包含 arm64 的 IPA。\n系统原始报错：%@", msg];
+            if (error) *error = TSMakeError(31, friendly);
+            return NO;
+        }
+        if (error) *error = TSMakeError(30, [NSString stringWithFormat:@"后台安装服务：%@", msg]);
         return NO;
     }
 
@@ -237,7 +259,11 @@ static id TSDefaultWorkspace(void) {
         return YES;
     }
     if (error) {
-        *error = TSMakeError(15, [NSString stringWithFormat:@"后台安装服务未运行；%@", failDetail]);
+        if ([self isArchMismatchMessage:failDetail]) {
+            *error = TSMakeError(31, [NSString stringWithFormat:@"该 IPA 的架构与本机不兼容（iPhone 6 需要 arm64 切片）。系统原始报错：%@", failDetail]);
+        } else {
+            *error = TSMakeError(15, [NSString stringWithFormat:@"后台安装服务未运行；%@", failDetail]);
+        }
     }
     return NO;
 }
