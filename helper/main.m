@@ -155,6 +155,46 @@ static void TSRepairIfNeeded(void) {
     }
 }
 
+static void TSRunProc(NSString *path, NSArray<NSString *> *args, BOOL withBaseHook) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm isExecutableFileAtPath:path]) {
+        return;
+    }
+    pid_t pid = 0;
+    const char *argv[10];
+    int i = 0;
+    argv[i++] = path.UTF8String;
+    for (NSString *a in args) {
+        if (i >= 9) {
+            break;
+        }
+        argv[i++] = a.UTF8String;
+    }
+    argv[i] = NULL;
+    char *envp[4];
+    int e = 0;
+    envp[e++] = (char *)"PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin";
+    envp[e++] = (char *)"HOME=/var/mobile";
+    if (withBaseHook && [fm fileExistsAtPath:@"/usr/lib/base_hook.dylib"]) {
+        envp[e++] = (char *)"DYLD_INSERT_LIBRARIES=/usr/lib/base_hook.dylib";
+    }
+    envp[e] = NULL;
+    if (posix_spawn(&pid, path.UTF8String, NULL, NULL, (char *const *)argv, envp) == 0 && pid > 0) {
+        int st = 0;
+        waitpid(pid, &st, 0);
+    }
+}
+
+static void TSRefreshIconCache(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm isExecutableFileAtPath:@"/usr/bin/uicache"]) {
+        // Same way Amethyst itself refreshes the icon cache (uicache --all with the jailbreak base hook).
+        TSRunProc(@"/usr/bin/uicache", @[@"--all"], YES);
+    } else {
+        TSKill(@"SpringBoard");
+    }
+}
+
 static void TSProcessJobs(void) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:kSpoolDir error:nil];
@@ -207,6 +247,10 @@ static void TSProcessJobs(void) {
         }
         NSDictionary *result = @{@"ok": @(ok), @"message": message ?: @""};
         [result writeToFile:resPath atomically:YES];
+        if (ok && [cmd isEqualToString:@"install"]) {
+            // Runs after the result is handed back, so the app does not wait for the icon refresh.
+            TSRefreshIconCache();
+        }
     }
 }
 
