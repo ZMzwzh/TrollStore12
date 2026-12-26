@@ -1,8 +1,8 @@
 Package: com.qwenwork.trollstore12
 Name: 巨魔商店（TrollStore 12）+ 插件设置
-Version: 1.5.0
+Version: 1.6.0
 Architecture: iphoneos-arm
-Description: 类巨魔商店：仿原版 TrollStore 界面，导入 IPA 自动安装并永久保留。1.5.0：新增越狱守护脚本 trollstore12-watch（/bin/sh 方式由 launchd 每 15 秒运行，未越狱自动跳过），Amethyst 重新越狱后自动重载 installd 并注销一次桌面，恢复安装服务与 AppSync FrontBoard 钩子（修复重启后巨魔安装的应用打不开/闪退）；守护脚本自动拉起并保活 root 安装守护 trollstore12d；设置页新增「后台安装服务」运行状态检测；导入 IPA 时解析主程序 Mach-O，识别并提示未解密（App Store 加密）或缺少 arm64 的 IPA，避免安装后闪退。独立应用「插件设置」用原生控件渲染 PreferenceBundle / PreferenceLoader 的 plist 面板，无需 PreferenceLoader。内置官方 AppSync Unified 116.0 签名绕过，适配 iPhone 6 / iOS 12.5.7（arm64）。
+Description: 类巨魔商店：仿原版 TrollStore 界面，导入 IPA 自动安装并永久保留。1.6.0：① 提速：App 与 root 守护之间改用硬链接传 IPA，不再整包复制，安装明显更快；② 架构检测修正：区分 arm64 与 arm64e（iPhone 6 只认 arm64），仅含 arm64e 的 IPA 在列表标橙「仅 arm64e·不兼容」，点安装直接给出「Failed to find matching arch」的明确原因并阻止安装，守护返回该错误时也会翻译成中文说明；③ 安装成功后由守护自动执行 uicache --all（带越狱 base_hook）刷新桌面图标缓存，装完桌面立即出现新应用图标。保留：越狱守护脚本（重新越狱后自动重载 installd 并注销一次）、后台安装服务状态检测、未解密/高版本 IPA 预警、原生渲染的插件设置应用。
 Maintainer: qwenwork
 Author: qwenwork
 Section: Tweaks
