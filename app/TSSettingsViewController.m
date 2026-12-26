@@ -324,7 +324,7 @@ static NSString *const TSAmethystBundleID = @"com.staturnz.amethyst";
         }
     } else {
         if (row == 0) {
-            title = @"版本"; detail = @"1.5.0";
+            title = @"版本"; detail = @"1.6.0";
         } else if (row == 1) {
             title = @"适配设备"; detail = @"iPhone 6 · iOS 12.5.7";
         } else if (row == 2) {
