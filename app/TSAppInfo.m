@@ -25,7 +25,7 @@ static uint32_t TSInfoLE32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static void TSScanThinMachO(const uint8_t *p, size_t avail, BOOL *hasArm64, BOOL *encrypted) {
+static void TSScanThinMachO(const uint8_t *p, size_t avail, BOOL *hasArm64, BOOL *hasArm64e, BOOL *encrypted) {
     if (avail < 32) {
         return;
     }
@@ -35,8 +35,10 @@ static void TSScanThinMachO(const uint8_t *p, size_t avail, BOOL *hasArm64, BOOL
         return;
     }
     uint32_t cputype = TSInfoLE32(p + 4);
-    if (cputype == 0x0100000c || cputype == 0x0200000c) {
-        *hasArm64 = YES;
+    if (cputype == 0x0100000c) {
+        *hasArm64 = YES;        // arm64: runs on iPhone 6 (A8)
+    } else if (cputype == 0x0200000c) {
+        *hasArm64e = YES;       // arm64e: only A12 and newer
     }
     if (!is64) {
         return;
@@ -62,9 +64,10 @@ static void TSScanThinMachO(const uint8_t *p, size_t avail, BOOL *hasArm64, BOOL
     }
 }
 
-static void TSAnalyzeMachO(NSData *data, BOOL *checked, BOOL *hasArm64, BOOL *encrypted) {
+static void TSAnalyzeMachO(NSData *data, BOOL *checked, BOOL *hasArm64, BOOL *hasArm64e, BOOL *encrypted) {
     *checked = NO;
     *hasArm64 = NO;
+    *hasArm64e = NO;
     *encrypted = NO;
     if (data.length < 32) {
         return;
@@ -86,9 +89,13 @@ static void TSAnalyzeMachO(NSData *data, BOOL *checked, BOOL *hasArm64, BOOL *en
             uint32_t cputype = TSInfoBE32(p + e);
             uint32_t offset = TSInfoBE32(p + e + 8);
             if (cputype == 0x0100000c || cputype == 0x0200000c) {
-                *hasArm64 = YES;
+                if (cputype == 0x0100000c) {
+                    *hasArm64 = YES;
+                } else {
+                    *hasArm64e = YES;
+                }
                 if ((size_t)offset + 32 <= len) {
-                    TSScanThinMachO(p + offset, len - offset, hasArm64, encrypted);
+                    TSScanThinMachO(p + offset, len - offset, hasArm64, hasArm64e, encrypted);
                 }
             }
         }
@@ -97,7 +104,7 @@ static void TSAnalyzeMachO(NSData *data, BOOL *checked, BOOL *hasArm64, BOOL *en
     uint32_t le = TSInfoLE32(p);
     if (le == 0xfeedfacf || le == 0xfeedface) {
         *checked = YES;
-        TSScanThinMachO(p, len, hasArm64, encrypted);
+        TSScanThinMachO(p, len, hasArm64, hasArm64e, encrypted);
     }
 }
 
@@ -105,11 +112,12 @@ static void TSFillBinaryInfo(TSAppInfo *ai, NSData *prefix) {
     if (prefix.length < 32) {
         return;
     }
-    BOOL checked = NO, hasArm64 = NO, encrypted = NO;
-    TSAnalyzeMachO(prefix, &checked, &hasArm64, &encrypted);
+    BOOL checked = NO, hasArm64 = NO, hasArm64e = NO, encrypted = NO;
+    TSAnalyzeMachO(prefix, &checked, &hasArm64, &hasArm64e, &encrypted);
     ai.binaryChecked = checked;
     ai.encrypted = encrypted;
     ai.noArm64 = checked && !hasArm64;
+    ai.arm64eOnly = checked && !hasArm64 && hasArm64e;
 }
 
 static NSArray<NSString *> *TSIconBaseNames(NSDictionary *info) {
